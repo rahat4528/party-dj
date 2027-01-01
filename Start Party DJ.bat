@@ -29,8 +29,11 @@ if not exist ".env" (
   if exist ".env.example" (
     copy ".env.example" ".env" >nul
     echo Created .env from .env.example.
-    echo Open .env in Notepad later to set your own HOST_PIN and optional YOUTUBE_API_KEY.
+    echo Open .env in Notepad, set HOST_PIN and YOUTUBE_API_KEY, then run this file again.
     echo.
+    notepad ".env"
+    pause
+    exit /b 0
   )
 )
 

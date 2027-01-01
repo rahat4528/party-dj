@@ -25,7 +25,7 @@ function makeVideo(overrides = {}) {
     thumbnail: 'https://i.ytimg.com/vi/Gs069dndIYk/hqdefault.jpg',
     isLive: false,
     embeddable: true,
-    source: 'yt-search',
+    source: 'youtube-api',
     ...overrides,
   };
 }

@@ -254,7 +254,7 @@
     if (data?.code === 'no_results') return "Couldn't find that song. Try adding the singer's name.";
     if (data?.code === 'guest_limit') return 'You already have 3 songs waiting.';
     if (data?.code === 'queue_paused') return 'Song requests are paused right now.';
-    if (data?.code === 'invalid_api_key' || data?.code === 'api_forbidden' || data?.code === 'quota_exceeded') {
+    if (data?.code === 'missing_api_key' || data?.code === 'invalid_api_key' || data?.code === 'api_forbidden' || data?.code === 'quota_exceeded') {
       return "Search isn't working right now. Music keeps playing.";
     }
     if (status === 429 && !data?.error) return 'Wait a moment and try again.';

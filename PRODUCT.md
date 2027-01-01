@@ -37,7 +37,7 @@ A zero-account, zero-build-step, local-Wi-Fi party jukebox that combines an inst
   3. Server finds the song ("YouTube search and checks" — embeddable check, duration cap, live-stream filtering, duplicate-in-queue check, optional cooldown/rate limit)
   4. Shared queue ("Votes change the order" — real-time sync via Socket.IO; ties broken by earliest added)
   5. Laptop plays it ("Then starts the next song" — automatic advancement on video end or unplayable/embed-blocked error)
-- **Dual YouTube search strategy:** Uses official YouTube Data API v3 when `YOUTUBE_API_KEY` is set in `.env` / environment; falls back automatically to a server-side no-key YouTube search (`yt-search` or `youtube-sr`, verified working on Node 24) and checks video embeddability/availability via YouTube oEmbed before queuing.
+- **Official YouTube Data API v3 search:** Uses YouTube Data API v3 (`YOUTUBE_API_KEY` in `.env` / environment) and verifies video embeddability/availability via YouTube oEmbed before queuing.
 - **Host controls (optional, non-intrusive):** Play/pause, skip, remove track, move track to play next, clear queue, toggle queue open/paused, adjust max song duration, switch LAN join URL, copy join link, and fullscreen QR mode.
 - **Guest identity (lightweight, no account):** Anonymous browser session token stored in `localStorage` so each friend gets one vote per track (toggle upvote/downvote), can see their own requests, and can optionally set a short display name/nickname (e.g., "Added by Maya") — inferred assumption for party usability.
 - **Browser autoplay constraint:** Pressing **Start Party** once gives the browser the required user gesture so the YouTube IFrame Player can play audio/video and automatically advance to subsequent tracks.

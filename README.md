@@ -11,8 +11,8 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 1. Go to [https://render.com/](https://render.com/), sign in with GitHub, and click **New → Blueprint** (or **New → Web Service**).
 2. Select your `party-dj` repository (Render reads [`render.yaml`](render.yaml) automatically).
 3. In Render's **Environment Variables** dashboard (never in GitHub!), fill in:
-   - `YOUTUBE_API_KEY` — your own YouTube Data API v3 key (or leave blank to test with `yt-search`)
-   - `HOST_PIN` — your own numeric PIN (required to open `/host` and for Skip/Remove/Clear/Reset)
+   - `YOUTUBE_API_KEY` — your own YouTube Data API v3 key (required for song search)
+   - `HOST_PIN` — your own numeric PIN (required to start the server, open `/host`, and use Skip/Remove/Clear/Reset)
    - `PUBLIC_URL` — optional (Render sets `RENDER_EXTERNAL_URL` automatically; set `PUBLIC_URL` to your `https://your-app.onrender.com` if you use a custom domain)
 4. Click **Deploy**, wait for it to go **Live**, and open `https://your-app.onrender.com/host` on your **music phone** (connected to a speaker).
 5. Enter `HOST_PIN`, tap **Start Party** once, and let guests scan the QR code from **Wi-Fi or mobile data**.
@@ -75,7 +75,7 @@ npm -v
      ```bash
      cp .env.example .env
      ```
-4. *(Recommended)* Get your own **YouTube Data API v3** key:
+4. **Required for song search:** Get your own **YouTube Data API v3** key:
    - Each user needs their own YouTube API key — do not share or publish yours.
    - Using this app with YouTube means you must follow the [YouTube Terms of Service](https://www.youtube.com/t/terms) and the [YouTube API Services Terms of Service](https://developers.google.com/youtube/terms/api-services-terms-of-service).
    1. Open [Google Cloud Console](https://console.cloud.google.com/) and sign in.
@@ -83,10 +83,9 @@ npm -v
    3. Go to **APIs & Services → Library**, search for **YouTube Data API v3**, and click **Enable**.
    4. Go to **APIs & Services → Credentials → Create Credentials → API key**.
    5. *(Recommended)* Click the new key, restrict it under **API restrictions** to **YouTube Data API v3**, and save.
-   - If you leave `YOUTUBE_API_KEY` blank, the app automatically falls back to `yt-search` so you can still test without an API key.
 5. Open `.env` in a text editor and fill in your values:
-   - `YOUTUBE_API_KEY=` — paste your YouTube Data API v3 key (stays strictly on your laptop server)
-   - `HOST_PIN=` — pick your own numeric PIN (for example, 4–6 digits) to protect **Skip**, **Remove**, **Clear all**, and **Reset party**
+   - `YOUTUBE_API_KEY=` — paste your YouTube Data API v3 key (stays strictly on your server; required for song search)
+   - `HOST_PIN=` — pick your own numeric PIN (for example, 4–6 digits). **Required:** Party DJ will not start if `HOST_PIN` is blank.
    - `PORT=` — leave blank to use `3000`
    - `PUBLIC_URL=` — leave blank on home Wi-Fi so Party DJ auto-detects your laptop's local IP address (only set this if using a tunnel or custom domain)
 
@@ -127,7 +126,7 @@ party-dj/
 │   ├── queueStore.js       # FIFO queue, backup fallback, atomic JSON persistence
 │   ├── tokenManager.js     # Rotating 60s QR tokens with 5-minute expiry
 │   ├── validators.js       # Input sanitization, YouTube URL parsing, eligibility checks
-│   └── youtubeService.js   # Server-only YouTube Data API v3 search, caching, yt-search fallback
+│   └── youtubeService.js   # Server-only official YouTube Data API v3 search, caching & oEmbed checks
 ├── public/
 │   ├── host.html           # Laptop host screen (/host)
 │   ├── guest.html          # Lightweight phone page (/join)

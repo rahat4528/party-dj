@@ -33,40 +33,68 @@ const MOCK_CATALOG = {
   ],
 };
 
+function toIsoDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `PT${m}M${r}S`;
+}
+
 function makeMockYouTube() {
   const unembeddableIds = new Set(['NOEMBED0001']);
-  const yt = new YouTubeService({
-    apiKey: '',
+  const byId = new Map();
+  for (const list of Object.values(MOCK_CATALOG)) {
+    for (const v of list) byId.set(v.videoId, v);
+  }
+
+  return new YouTubeService({
+    apiKey: 'mock-youtube-api-key',
     fetchImpl: async (url) => {
-      const u = String(url);
-      if (u.includes('oembed')) {
-        const blocked = Array.from(unembeddableIds).some((id) => u.includes(id));
+      const u = new URL(String(url));
+      if (u.pathname.includes('/youtube/v3/search')) {
+        const q = (u.searchParams.get('q') || '').toLowerCase();
+        for (const [key, list] of Object.entries(MOCK_CATALOG)) {
+          if (q.includes(key)) {
+            return {
+              ok: true,
+              status: 200,
+              json: async () => ({ items: list.map((v) => ({ id: { videoId: v.videoId } })) }),
+            };
+          }
+        }
+        return { ok: true, status: 200, json: async () => ({ items: [] }) };
+      }
+      if (u.pathname.includes('/youtube/v3/videos')) {
+        const ids = (u.searchParams.get('id') || '').split(',').filter(Boolean);
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            items: ids
+              .map((id) => byId.get(id))
+              .filter(Boolean)
+              .map((v) => ({
+                id: v.videoId,
+                snippet: {
+                  title: v.title,
+                  channelTitle: v.author,
+                  liveBroadcastContent: v.isLive ? 'live' : 'none',
+                  thumbnails: { medium: { url: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg` } },
+                },
+                contentDetails: { duration: toIsoDuration(v.durationSec) },
+                status: { embeddable: v.embeddable !== false, privacyStatus: 'public' },
+              })),
+          }),
+        };
+      }
+      if (u.hostname.includes('youtube.com') && u.pathname.includes('oembed')) {
+        const blocked = Array.from(unembeddableIds).some((id) => u.search.includes(id));
         if (blocked) return { ok: false, status: 401, text: async () => '' };
         return { ok: true, status: 200, json: async () => ({ title: 'Mock', author_name: 'Mock' }) };
       }
-      throw new Error('Unexpected fetch in mock test: ' + u);
+      throw new Error('Unexpected fetch in mock test: ' + String(url));
     },
-    fallbackSearchImpl: async (query) => {
-      const q = query.toLowerCase();
-      for (const [key, list] of Object.entries(MOCK_CATALOG)) {
-        if (q.includes(key)) {
-          return {
-            videos: list.map((v) => ({
-              videoId: v.videoId,
-              title: v.title,
-              author: { name: v.author },
-              seconds: v.durationSec,
-              live: v.isLive,
-              thumbnail: `https://i.ytimg.com/vi/${v.videoId}/hqdefault.jpg`,
-            })),
-          };
-        }
-      }
-      return { videos: [] };
-    },
-    fallbackLookupImpl: async () => null,
   });
-  return yt;
 }
 
 function makeTempPaths(tag) {
@@ -86,12 +114,34 @@ function cleanupDir(dir) {
   }
 }
 
+test('Blank HOST_PIN refuses to start and blank YOUTUBE_API_KEY fails search safely', async () => {
+  assert.throws(
+    () => createPartyDjServer({ hostPin: '', statePersistPath: null, tokenPersistPath: null }),
+    /HOST_PIN is required/
+  );
+  assert.throws(
+    () => createPartyDjServer({ hostPin: '   ', statePersistPath: null, tokenPersistPath: null }),
+    /HOST_PIN is required/
+  );
+
+  const ytNoKey = new YouTubeService({ apiKey: '' });
+  assert.equal(ytNoKey.getSearchMode(), 'missing-api-key');
+  await assert.rejects(
+    () => ytNoKey.search('september', { queue: [] }, { maxDurationSec: 480 }),
+    (err) => {
+      assert.equal(err.code, 'missing_api_key');
+      assert.equal(err.status, 503);
+      assert.match(err.message, /YOUTUBE_API_KEY/);
+      return true;
+    }
+  );
+});
+
 test('YouTubeService sends required v3 params, caches repeat searches, and classifies errors cleanly', async () => {
   const calls = [];
   let mode = 'ok';
   const yt = new YouTubeService({
     apiKey: 'fake-key-for-mock',
-    allowFallbackWhenKeySet: false,
     fetchImpl: async (url) => {
       calls.push(String(url));
       if (mode === 'invalid_key') {

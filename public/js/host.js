@@ -809,8 +809,8 @@
         els.hostSearchStatus.hidden = true;
         renderResults(lastSearchResults);
       }
-    } catch {
-      els.hostSearchStatus.textContent = "Search isn't working right now.";
+    } catch (err) {
+      els.hostSearchStatus.textContent = err?.message || "Search isn't working right now.";
     }
   });
 

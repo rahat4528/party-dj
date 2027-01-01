@@ -58,9 +58,14 @@ function createPartyDjServer(options = {}) {
   const HOST_KEY =
     (options.hostKey !== undefined ? options.hostKey : process.env.HOST_KEY || '').trim() ||
     crypto.randomBytes(16).toString('hex');
-  const HOST_PIN =
-    String(options.hostPin !== undefined ? options.hostPin : process.env.HOST_PIN || '').trim() ||
-    '1234';
+  const HOST_PIN = String(
+    options.hostPin !== undefined ? options.hostPin : process.env.HOST_PIN || ''
+  ).trim();
+  if (!HOST_PIN) {
+    throw new Error(
+      'HOST_PIN is required. Set HOST_PIN in your .env file (or hosting environment variables) before starting Party DJ.'
+    );
+  }
   const PUBLIC_URL_ENV =
     (options.publicUrl !== undefined
       ? options.publicUrl
@@ -1033,7 +1038,16 @@ function createPartyDjServer(options = {}) {
 }
 
 if (require.main === module) {
-  const instance = createPartyDjServer();
+  let instance;
+  try {
+    instance = createPartyDjServer();
+  } catch (err) {
+    console.error('');
+    console.error('  Could not start Party DJ:');
+    console.error(`  ${err.message}`);
+    console.error('');
+    process.exit(1);
+  }
   process.on('unhandledRejection', (err) => {
     console.error('[server] Unhandled promise rejection:', err);
   });
@@ -1051,6 +1065,9 @@ if (require.main === module) {
     console.log(`  Laptop host screen : http://localhost:${port}`);
     console.log(`  Friends QR base URL: ${joinBaseUrl} (rotating 60s tokens)`);
     console.log(`  YouTube search mode: ${instance.youtube.getSearchMode()}`);
+    if (!instance.youtube.apiKey) {
+      console.warn('  WARNING: YOUTUBE_API_KEY is blank. Add your YouTube Data API v3 key in .env to enable song search.');
+    }
     if (lanInterfaces.length > 1) {
       console.log('  Detected LAN IPs   :', lanInterfaces.map((i) => `${i.name}=${i.ip}`).join(', '));
     }
