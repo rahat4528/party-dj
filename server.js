@@ -13,7 +13,6 @@ const { Server } = require('socket.io');
 
 const { detectLanInterfaces, isLoopbackAddress, isValidHttpUrl } = require('./lib/network');
 const { QueueStore } = require('./lib/queueStore');
-const { TokenManager, DEFAULT_ROTATE_MS, DEFAULT_TTL_MS } = require('./lib/tokenManager');
 const { YouTubeService } = require('./lib/youtubeService');
 const {
   sanitizeQuery,
@@ -74,10 +73,6 @@ function createPartyDjServer(options = {}) {
     options.statePersistPath !== undefined
       ? options.statePersistPath
       : path.join(__dirname, 'data', 'party-state.json');
-  const tokenPersistPath =
-    options.tokenPersistPath !== undefined
-      ? options.tokenPersistPath
-      : path.join(__dirname, 'data', 'qr-tokens.json');
 
   const app = express();
   app.set('trust proxy', 1);
@@ -88,41 +83,7 @@ function createPartyDjServer(options = {}) {
   });
 
   const store = options.store || new QueueStore({ persistPath: statePersistPath });
-  const tokens =
-    options.tokens ||
-    new TokenManager({
-      rotateMs: options.tokenRotateMs || DEFAULT_ROTATE_MS,
-      ttlMs: options.tokenTtlMs || DEFAULT_TTL_MS,
-    });
   const youtube = options.youtube || new YouTubeService();
-
-  if (tokenPersistPath && !options.tokens) {
-    try {
-      if (fs.existsSync(tokenPersistPath)) {
-        tokens.importState(JSON.parse(fs.readFileSync(tokenPersistPath, 'utf8')));
-      }
-    } catch (err) {
-      console.warn('[tokens] Could not restore tokens:', err.message);
-    }
-  }
-
-  let tokenSaveTimer = null;
-  function saveTokensNow() {
-    if (!tokenPersistPath) return;
-    try {
-      fs.mkdirSync(path.dirname(tokenPersistPath), { recursive: true });
-      const tmp = `${tokenPersistPath}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(tokens.exportState()), 'utf8');
-      fs.renameSync(tmp, tokenPersistPath);
-    } catch (err) {
-      console.warn('[tokens] Could not save tokens:', err.message);
-    }
-  }
-  function scheduleTokenSave() {
-    if (!tokenPersistPath) return;
-    if (tokenSaveTimer) clearTimeout(tokenSaveTimer);
-    tokenSaveTimer = setTimeout(saveTokensNow, 150);
-  }
 
   let lanInterfaces = detectLanInterfaces(PORT || 3000);
   let selectedJoinBaseUrl =
@@ -147,14 +108,10 @@ function createPartyDjServer(options = {}) {
   }
 
   function getHostJoinPayload() {
-    const cur = tokens.getCurrent();
-    if (cur.rotated) saveTokensNow();
     const baseJoin = getBaseJoinUrl();
     return {
-      joinUrl: `${baseJoin}?t=${encodeURIComponent(cur.token)}`,
+      joinUrl: baseJoin,
       joinDisplayUrl: baseJoin,
-      qrRotateAt: cur.rotateAt,
-      qrExpiresAt: cur.expiresAt,
     };
   }
 
@@ -172,14 +129,11 @@ function createPartyDjServer(options = {}) {
       guestId,
       connectedGuests: getUniqueGuestCount(),
       searchMode: youtube.getSearchMode(),
-      // Never leak active QR tokens to non-host clients
       joinUrl: isHost ? hostQr.joinUrl : '',
       interfaces: isHost ? lanInterfaces : [],
     });
     if (isHost) {
       base.joinDisplayUrl = hostQr.joinDisplayUrl;
-      base.qrRotateAt = hostQr.qrRotateAt;
-      base.qrExpiresAt = hostQr.qrExpiresAt;
       base.apiNotice = youtube.getApiNotice();
     }
     return base;
@@ -197,25 +151,6 @@ function createPartyDjServer(options = {}) {
       );
     }
   }
-
-  function emitHostQr() {
-    const payload = getHostJoinPayload();
-    for (const [socketId, info] of connectedSockets.entries()) {
-      if (info.role === 'host') {
-        io.to(socketId).emit('host:qr', payload);
-      }
-    }
-  }
-
-  const qrRotateInterval = setInterval(() => {
-    const prev = tokens.currentToken;
-    const cur = tokens.getCurrent();
-    if (cur.rotated || cur.token !== prev) {
-      saveTokensNow();
-      emitHostQr();
-    }
-  }, 1000);
-  if (typeof qrRotateInterval.unref === 'function') qrRotateInterval.unref();
 
   function emitHostRoles() {
     for (const [socketId, info] of connectedSockets.entries()) {
@@ -345,12 +280,6 @@ function createPartyDjServer(options = {}) {
     return next();
   }
 
-  function tokenErrorMessage(reason) {
-    if (reason === 'used') return 'Scan the new QR code to add another';
-    if (reason === 'expired') return 'This QR code expired. Scan the new QR code on the host screen.';
-    return 'Scan the QR code on the host screen to add a song.';
-  }
-
   function validateRawQuery(raw) {
     if (typeof raw !== 'string') return { ok: false, error: 'Type a song name first.' };
     const trimmed = raw.trim();
@@ -465,17 +394,6 @@ function createPartyDjServer(options = {}) {
     });
   });
 
-  app.get('/api/token-status', (req, res) => {
-    const rawToken = typeof req.query.t === 'string' ? req.query.t : '';
-    const rawGuestId = req.get('x-guest-id') || req.query.guestId || '';
-    const guestId = isValidGuestId(rawGuestId) ? rawGuestId : null;
-    const status = tokens.check(rawToken, guestId);
-    return res.json({
-      ...status,
-      message: status.valid && !status.used ? null : tokenErrorMessage(status.reason),
-    });
-  });
-
   app.get('/api/qr.svg', async (req, res) => {
     if (!isAuthorizedHostRequest(req)) {
       return res.status(403).json({ ok: false, error: 'Host screen only.' });
@@ -567,15 +485,15 @@ function createPartyDjServer(options = {}) {
 
   app.post('/api/request', async (req, res) => {
     const isHost = isAuthorizedHostRequest(req);
-    const { query: rawQuery, guestId, token: rawToken, requestId } = req.body || {};
+    const { query: rawQuery, guestId, requestId } = req.body || {};
 
     const validGuestId = isHost ? 'host' : isValidGuestId(guestId) ? guestId : null;
     if (!validGuestId) {
       return res.status(400).json({ ok: false, error: 'Missing phone session. Reload the page and try again.' });
     }
 
-    // If a phone retries the same requestId after a dropped Wi-Fi response,
-    // return the original success WITHOUT adding the song twice or failing on the used token.
+    // If a phone retries the same requestId after a dropped response,
+    // return the original success WITHOUT adding the song twice or hitting the 30s cooldown.
     const replayed = getIdempotentReply(validGuestId, requestId);
     if (replayed) {
       return res.status(replayed.status).json({
@@ -583,27 +501,6 @@ function createPartyDjServer(options = {}) {
         replayed: true,
         state: buildSnapshot({ guestId: validGuestId, isHost }),
       });
-    }
-
-    const cleanToken = typeof rawToken === 'string' ? rawToken.trim() : '';
-    if (!isHost) {
-      const tokCheck = tokens.check(cleanToken, validGuestId);
-      if (!tokCheck.valid) {
-        return res.status(403).json({
-          ok: false,
-          code: tokCheck.reason === 'missing' ? 'token_missing' : 'token_expired',
-          locked: true,
-          error: tokenErrorMessage(tokCheck.reason),
-        });
-      }
-      if (tokCheck.used) {
-        return res.status(403).json({
-          ok: false,
-          code: 'token_used',
-          locked: true,
-          error: tokenErrorMessage('used'),
-        });
-      }
     }
 
     const v = validateRawQuery(rawQuery);
@@ -666,27 +563,7 @@ function createPartyDjServer(options = {}) {
         });
       }
 
-      // Synchronous critical section: re-check token, enqueue atomically, consume token ONLY on success
-      if (!isHost) {
-        const recheck = tokens.check(cleanToken, validGuestId);
-        if (!recheck.valid) {
-          return res.status(403).json({
-            ok: false,
-            code: recheck.reason === 'missing' ? 'token_missing' : 'token_expired',
-            locked: true,
-            error: tokenErrorMessage(recheck.reason),
-          });
-        }
-        if (recheck.used) {
-          return res.status(403).json({
-            ok: false,
-            code: 'token_used',
-            locked: true,
-            error: tokenErrorMessage('used'),
-          });
-        }
-      }
-
+      // Synchronous FIFO enqueue (atomic in one event-loop turn)
       const result = store.addTrack(chosen, {
         guestId: validGuestId,
         backups: backupPool,
@@ -695,11 +572,6 @@ function createPartyDjServer(options = {}) {
 
       if (!result.ok) {
         return res.status(result.status || 400).json(result);
-      }
-
-      if (!isHost) {
-        tokens.markUsed(cleanToken, validGuestId);
-        saveTokensNow();
       }
 
       broadcastState();
@@ -712,7 +584,7 @@ function createPartyDjServer(options = {}) {
 
       const replyBody = {
         ok: true,
-        locked: !isHost,
+        cooldownMs: isHost ? 0 : store.state.settings.requestCooldownMs,
         track: result.track,
         position: result.position,
         startedImmediately: result.startedImmediately,
@@ -734,7 +606,7 @@ function createPartyDjServer(options = {}) {
   });
 
   app.post('/api/queue', async (req, res) => {
-    const { videoId, guestId, backups, token: rawToken, requestId } = req.body || {};
+    const { videoId, guestId, backups, requestId } = req.body || {};
     if (!isValidVideoId(videoId)) {
       return res.status(400).json({ ok: false, error: 'Invalid YouTube video ID.' });
     }
@@ -754,27 +626,6 @@ function createPartyDjServer(options = {}) {
       });
     }
 
-    const cleanToken = typeof rawToken === 'string' ? rawToken.trim() : '';
-    if (!isHost) {
-      const tokCheck = tokens.check(cleanToken, validGuestId);
-      if (!tokCheck.valid) {
-        return res.status(403).json({
-          ok: false,
-          code: tokCheck.reason === 'missing' ? 'token_missing' : 'token_expired',
-          locked: true,
-          error: tokenErrorMessage(tokCheck.reason),
-        });
-      }
-      if (tokCheck.used) {
-        return res.status(403).json({
-          ok: false,
-          code: 'token_used',
-          locked: true,
-          error: tokenErrorMessage('used'),
-        });
-      }
-    }
-
     try {
       const video = await youtube.getVerifiedVideo(videoId);
       if (!video) {
@@ -783,18 +634,6 @@ function createPartyDjServer(options = {}) {
           code: 'unplayable',
           error: 'This video is unavailable or cannot be embedded.',
         });
-      }
-
-      if (!isHost) {
-        const recheck = tokens.check(cleanToken, validGuestId);
-        if (!recheck.valid || recheck.used) {
-          return res.status(403).json({
-            ok: false,
-            code: recheck.used ? 'token_used' : 'token_expired',
-            locked: true,
-            error: tokenErrorMessage(recheck.used ? 'used' : recheck.reason),
-          });
-        }
       }
 
       const result = store.addTrack(video, {
@@ -807,11 +646,6 @@ function createPartyDjServer(options = {}) {
         return res.status(result.status || 400).json(result);
       }
 
-      if (!isHost) {
-        tokens.markUsed(cleanToken, validGuestId);
-        saveTokensNow();
-      }
-
       broadcastState();
       emitToast(
         result.startedImmediately
@@ -822,7 +656,7 @@ function createPartyDjServer(options = {}) {
 
       const replyBody = {
         ok: true,
-        locked: !isHost,
+        cooldownMs: isHost ? 0 : store.state.settings.requestCooldownMs,
         track: result.track,
         position: result.position,
         startedImmediately: result.startedImmediately,
@@ -846,17 +680,8 @@ function createPartyDjServer(options = {}) {
       return res.status(400).json({ ok: false, error: 'Enter a valid http:// or https:// URL.' });
     }
     selectedJoinBaseUrl = url.trim().replace(/\/+$/, '');
-    emitHostQr();
     broadcastState();
     return res.json({ ok: true, ...getHostJoinPayload(), interfaces: lanInterfaces });
-  });
-
-  app.post('/api/host/rotate-qr', requireHost, (_req, res) => {
-    tokens.rotate();
-    saveTokensNow();
-    const payload = getHostJoinPayload();
-    emitHostQr();
-    return res.json({ ok: true, ...payload });
   });
 
   app.post('/api/host/start', requireHost, (_req, res) => {
@@ -935,10 +760,7 @@ function createPartyDjServer(options = {}) {
 
   app.post('/api/host/new-party', requireHost, requireHostPin, (_req, res) => {
     store.newParty();
-    tokens.reset();
-    saveTokensNow();
     playbackState = { videoId: null, state: 'idle', currentTime: 0, duration: 0, muted: false, updatedAt: Date.now() };
-    emitHostQr();
     broadcastState();
     emitToast('Started a fresh party queue', 'info');
     return res.json({ ok: true, state: buildSnapshot({ isHost: true }) });
@@ -962,7 +784,6 @@ function createPartyDjServer(options = {}) {
     socket.emit('playback:state', playbackState);
     if (isHost) {
       emitHostRoles();
-      socket.emit('host:qr', getHostJoinPayload());
     }
     // Avoid sending a duplicate state:update to the newly joined socket
     broadcastState(socket.id);
@@ -1023,10 +844,7 @@ function createPartyDjServer(options = {}) {
   }
 
   function close() {
-    clearInterval(qrRotateInterval);
-    clearTimeout(tokenSaveTimer);
     store.saveNow();
-    saveTokensNow();
     return new Promise((resolve) => {
       io.close(() => {
         server.close(() => resolve());
@@ -1034,7 +852,7 @@ function createPartyDjServer(options = {}) {
     });
   }
 
-  return { app, server, io, store, tokens, youtube, start, close, HOST_KEY, HOST_PIN };
+  return { app, server, io, store, youtube, start, close, HOST_KEY, HOST_PIN };
 }
 
 if (require.main === module) {
@@ -1063,7 +881,7 @@ if (require.main === module) {
     console.log('');
     console.log('  Party DJ server is running');
     console.log(`  Laptop host screen : http://localhost:${port}`);
-    console.log(`  Friends QR base URL: ${joinBaseUrl} (rotating 60s tokens)`);
+    console.log(`  Friends QR link    : ${joinBaseUrl} (one shared QR code)`);
     console.log(`  YouTube search mode: ${instance.youtube.getSearchMode()}`);
     if (!instance.youtube.apiKey) {
       console.warn('  WARNING: YOUTUBE_API_KEY is blank. Add your YouTube Data API v3 key in .env to enable song search.');

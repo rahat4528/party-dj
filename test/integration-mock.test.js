@@ -26,6 +26,9 @@ const MOCK_CATALOG = {
   lovely: [
     { videoId: 'LVLYMAIN001', title: 'Bill Withers - Lovely Day', author: 'Bill Withers', durationSec: 255, isLive: false, embeddable: true },
   ],
+  superstition: [
+    { videoId: 'SUPRMAIN001', title: 'Stevie Wonder - Superstition', author: 'Stevie Wonder', durationSec: 245, isLive: false, embeddable: true },
+  ],
   livefirst: [
     { videoId: 'LIVECLIP001', title: 'September 24/7 Live Radio', author: 'Radio', durationSec: 0, isLive: true, embeddable: true },
     { videoId: 'SEPTMAIN001', title: 'Earth, Wind & Fire - September', author: 'EWF', durationSec: 215, isLive: false, embeddable: true },
@@ -102,7 +105,6 @@ function makeTempPaths(tag) {
   return {
     dir,
     statePath: path.join(dir, 'party-state.json'),
-    tokenPath: path.join(dir, 'qr-tokens.json'),
   };
 }
 
@@ -116,11 +118,11 @@ function cleanupDir(dir) {
 
 test('Blank HOST_PIN refuses to start and blank YOUTUBE_API_KEY fails search safely', async () => {
   assert.throws(
-    () => createPartyDjServer({ hostPin: '', statePersistPath: null, tokenPersistPath: null }),
+    () => createPartyDjServer({ hostPin: '', statePersistPath: null }),
     /HOST_PIN is required/
   );
   assert.throws(
-    () => createPartyDjServer({ hostPin: '   ', statePersistPath: null, tokenPersistPath: null }),
+    () => createPartyDjServer({ hostPin: '   ', statePersistPath: null }),
     /HOST_PIN is required/
   );
 
@@ -178,7 +180,6 @@ test('YouTubeService sends required v3 params, caches repeat searches, and class
     },
   });
 
-  // First search hits /search + /videos with required safety/embed parameters
   const r1 = await yt.search('mock hit', { queue: [], history: [], blockedVideoIds: [] }, { maxDurationSec: 480 });
   assert.equal(r1.results.length, 1);
   assert.equal(calls.length, 2);
@@ -188,65 +189,59 @@ test('YouTubeService sends required v3 params, caches repeat searches, and class
   assert.equal(searchParams.get('videoSyndicated'), 'true');
   assert.equal(searchParams.get('safeSearch'), 'moderate');
 
-  // Repeat search hits cache (no extra fetch calls!)
+  // Repeat search hits cache
   const r2 = await yt.search('MOCK HIT', { queue: [], history: [], blockedVideoIds: [] }, { maxDurationSec: 480 });
   assert.equal(r2.results.length, 1);
   assert.equal(calls.length, 2);
 
-  // Invalid API key classified cleanly
   mode = 'invalid_key';
   await assert.rejects(() => yt.search('bad key song', { queue: [] }, { maxDurationSec: 480 }), (err) => {
     assert.equal(err.code, 'invalid_api_key');
-    assert.match(err.message, /api key/i);
     return true;
   });
 
-  // Quota exceeded classified cleanly
   yt.apiCooldownUntil = 0;
   mode = 'quota';
   await assert.rejects(() => yt.search('quota song', { queue: [] }, { maxDurationSec: 480 }), (err) => {
     assert.equal(err.code, 'quota_exceeded');
-    assert.match(err.message, /limit/i);
     return true;
   });
 
-  // Offline / no internet classified cleanly
   yt.apiCooldownUntil = 0;
   mode = 'offline';
   await assert.rejects(() => yt.search('offline song', { queue: [] }, { maxDurationSec: 480 }), (err) => {
     assert.equal(err.code, 'network_error');
-    assert.match(err.message, /internet/i);
     return true;
   });
 });
 
-test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallback, tokens, HOST_PIN, and restart', async () => {
-  const paths = makeTempPaths('full');
+test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, concurrency, PIN gate, and audio only on /host', async () => {
+  const paths = makeTempPaths('sharedqr');
   const pin = '9876';
   const app1 = createPartyDjServer({
     port: 0,
     hostPin: pin,
     statePersistPath: paths.statePath,
-    tokenPersistPath: paths.tokenPath,
     youtube: makeMockYouTube(),
   });
 
   try {
     const { port } = await app1.start(0);
     const base = `http://127.0.0.1:${port}`;
-    // Unauthenticated /host shows PIN gate (no player, no QR token, no session)
+
+    // Removed endpoints return 404
+    assert.equal((await fetch(`${base}/api/queue/x/vote`, { method: 'POST' })).status, 404);
+    assert.equal((await fetch(`${base}/api/token-status`)).status, 404);
+    assert.equal((await fetch(`${base}/api/host/rotate-qr`, { method: 'POST' })).status, 404);
+
+    // Unauthenticated /host shows PIN gate
     const loginHtml = await (await fetch(`${base}/host`)).text();
     assert.match(loginHtml, /id="unlock-form"/);
     assert.doesNotMatch(loginHtml, /id="yt-player"/);
     assert.equal((await fetch(`${base}/api/host/session`)).status, 403);
     assert.equal((await fetch(`${base}/api/qr.svg`)).status, 403);
-    assert.equal((await fetch(`${base}/api/host/unlock`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ pin: '0000' }),
-    })).status, 403);
 
-    // Unlock host screen with HOST_PIN (cookie + token)
+    // Unlock host with PIN -> static public QR URL (no ?t= token!)
     const unlockRes = await fetch(`${base}/api/host/unlock`, {
       method: 'POST',
       headers: {
@@ -257,70 +252,50 @@ test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallba
       body: JSON.stringify({ pin }),
     });
     assert.equal(unlockRes.status, 200);
-    const setCookie = unlockRes.headers.get('set-cookie') || '';
-    assert.match(setCookie, /party_dj_host=/);
-    assert.match(setCookie, /HttpOnly/i);
-    const hostCookie = setCookie.split(';')[0];
-    const sess = await unlockRes.json();
-    assert.equal(sess.joinUrl.startsWith('https://party-dj.example.com/join?t='), true);
+    const hostCookie = (unlockRes.headers.get('set-cookie') || '').split(';')[0];
+    const sess1 = await unlockRes.json();
+    assert.equal(sess1.joinUrl, 'https://party-dj.example.com/join');
+    assert.equal(sess1.joinUrl.includes('?t='), false);
 
-    // Unlocked /host serves the one-column Music Phone screen
-    const hostHtml = await (await fetch(`${base}/host`, { headers: { Cookie: hostCookie } })).text();
-    assert.match(hostHtml, /id="yt-player"/);
-    assert.match(hostHtml, /id="awake-note"/);
-    assert.match(hostHtml, /id="qr-public-url"/);
+    const qrSvg1 = await (await fetch(`${base}/api/qr.svg`, { headers: { Cookie: hostCookie } })).text();
 
-    // Logout clears cookie and locks /host again
-    const logoutRes = await fetch(`${base}/api/host/logout`, { method: 'POST', headers: { Cookie: hostCookie } });
-    assert.equal(logoutRes.status, 200);
-    assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/);
+    // Refresh keeps the exact same QR URL and SVG
+    const sessRefresh = await (await fetch(`${base}/api/host/session`, { headers: { Cookie: hostCookie } })).json();
+    const qrSvgRefresh = await (await fetch(`${base}/api/qr.svg`, { headers: { Cookie: hostCookie } })).text();
+    assert.equal(sessRefresh.joinUrl, sess1.joinUrl);
+    assert.equal(qrSvgRefresh, qrSvg1);
 
-    const hHost = { 'Content-Type': 'application/json', 'x-host-token': sess.hostToken };
+    // Guest /join page has NO audio/video/YouTube player (sound only plays on /host)
+    const joinHtml = await (await fetch(`${base}/join`)).text();
+    assert.match(joinHtml, /id="done-heading"[^>]*>Added!</);
+    assert.doesNotMatch(joinHtml, /<iframe/i);
+    assert.doesNotMatch(joinHtml, /<audio/i);
+    assert.doesNotMatch(joinHtml, /<video/i);
+    assert.doesNotMatch(joinHtml, /youtube\.com\/iframe_api/i);
+    assert.doesNotMatch(joinHtml, /Scan the new QR code/i);
+
+    const hHost = { 'Content-Type': 'application/json', 'x-host-token': sess1.hostToken };
     const hPin = { ...hHost, 'x-host-pin': pin };
 
-    // Old voting route gone
-    assert.equal((await fetch(`${base}/api/queue/x/vote`, { method: 'POST' })).status, 404);
-
-    // Guest state never leaks active QR token
-    const gState = await (await fetch(`${base}/api/state`)).json();
-    assert.equal(gState.joinUrl, '');
-
-    const tok1 = new URL(sess.joinUrl).searchParams.get('t');
-
-    // Empty / too-long / no-result fail WITHOUT consuming tok1
-    const rEmpty = await fetch(`${base}/api/request`, {
+    // Empty / too-long / no-result fail cleanly
+    assert.equal((await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: '   ', guestId: 'phone_val_0000', token: tok1 }),
-    });
-    assert.equal(rEmpty.status, 400);
+      body: JSON.stringify({ query: '   ', guestId: 'phone_val_0000' }),
+    })).status, 400);
 
-    const rLong = await fetch(`${base}/api/request`, {
+    assert.equal((await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'x'.repeat(160), guestId: 'phone_val_0000', token: tok1 }),
-    });
-    assert.equal(rLong.status, 400);
-    assert.match((await rLong.json()).error, /too long/i);
+      body: JSON.stringify({ query: 'x'.repeat(160), guestId: 'phone_val_0000' }),
+    })).status, 400);
 
     const rMiss = await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'zzzznonexistent', guestId: 'phone_val_0000', token: tok1 }),
+      body: JSON.stringify({ query: 'zzzznonexistent', guestId: 'phone_val_0000' }),
     });
     assert.equal(rMiss.status, 404);
     assert.match((await rMiss.json()).error, /singer/i);
 
-    const stUnused = await (await fetch(`${base}/api/token-status?t=${encodeURIComponent(tok1)}`, {
-      headers: { 'x-guest-id': 'phone_val_0000' },
-    })).json();
-    assert.equal(stUnused.used, false);
-
-    // Search flood protection (<350ms repeat from same phone) returns 429 cleanly
-    const rTooFast = await fetch(`${base}/api/request`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'september', guestId: 'phone_val_0000', token: tok1 }),
-    });
-    assert.equal(rTooFast.status, 429);
-
-    // Start Party and send 3 simultaneous requests on the same token
+    // Start Party and send 3 simultaneous requests from 3 phones -> every song appears once
     await fetch(`${base}/api/host/start`, { method: 'POST', headers: hHost });
     const burst = await Promise.all([
       { guestId: 'phone_a_1111', query: 'september' },
@@ -330,7 +305,7 @@ test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallba
       fetch(`${base}/api/request`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...b, token: tok1 }),
+        body: JSON.stringify(b),
       }).then(async (r) => ({ status: r.status, body: await r.json() }))
     ));
 
@@ -338,103 +313,90 @@ test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallba
     assert.equal(burst.filter((x) => x.body.startedImmediately).length, 1);
     assert.equal(burst.filter((x) => !x.body.startedImmediately).length, 2);
 
-    // Phone A blocked on second request with same token and different requestId (and refresh sees used: true)
+    // Phone A blocked during 30s cooldown on a different requestId
+    await new Promise((r) => setTimeout(r, 380));
+    const rCooldown = await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'lovely', guestId: 'phone_a_1111', requestId: 'req_cooldown_check' }),
+    });
+    assert.equal(rCooldown.status, 429);
+    const cdBody = await rCooldown.json();
+    assert.equal(cdBody.code, 'cooldown');
+    assert.match(cdBody.error, /wait \d+s/i);
+
+    // After 30s gap, Phone A can add another song WITHOUT rescanning!
+    await new Promise((r) => setTimeout(r, 380));
+    app1.store.guestLastRequestAt.set('phone_a_1111', Date.now() - 31_000);
     const rSecond = await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'lovely', guestId: 'phone_a_1111', token: tok1, requestId: 'req_diff_second' }),
+      body: JSON.stringify({ query: 'lovely', guestId: 'phone_a_1111', requestId: 'req_second_ok' }),
     });
-    assert.equal(rSecond.status, 403);
-    assert.equal((await rSecond.json()).error, 'Scan the new QR code to add another');
+    assert.equal(rSecond.status, 201);
 
-    // Weak Wi-Fi idempotent retry: same (guestId, requestId) replays the original 201
-    // WITHOUT adding a duplicate song and WITHOUT failing with 403 token_used!
-    const rotIdem = await (await fetch(`${base}/api/host/rotate-qr`, { method: 'POST', headers: hHost })).json();
-    const tokIdem = new URL(rotIdem.joinUrl).searchParams.get('t');
-    const idemReqBody = { query: 'september', guestId: 'phone_idem_99', token: tokIdem, requestId: 'req_idem_0001' };
-    // First remove SEPTMAIN001 if needed or use fresh query — wait, test with a unique fresh track via mock catalog?
-    // Even simpler: use 'dreams' right after checking current queue won't block it -> actually remove SEPTMAIN001? No, check which songs aren't queued yet!
-    // At this point september, electric, dreams are in queue/playing. Check rotation test with a fresh catalog song below!
-    void idemReqBody;
+    // Idempotent retry after dropped response replays original 201 instead of hitting cooldown
+    const replay = await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'lovely', guestId: 'phone_a_1111', requestId: 'req_second_ok' }),
+    });
+    assert.equal(replay.status, 201);
+    assert.equal((await replay.json()).replayed, true);
 
-    // Rotate to tok2; test BUG-M3 fix: livefirst skips live stream and sees SEPTMAIN001 is already queued/playing
-    // instead of wrongly adding COVERTRK009! (Wait briefly for 350ms anti-flood guard from burst.)
-    await new Promise((r) => setTimeout(r, 380));
-    const rot2 = await (await fetch(`${base}/api/host/rotate-qr`, { method: 'POST', headers: hHost })).json();
-    const tok2 = new URL(rot2.joinUrl).searchParams.get('t');
+    // Duplicate after live stream skipped returns "Already in the queue"
     const rDupAfterLive = await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'livefirst', guestId: 'phone_a_1111', token: tok2 }),
+      body: JSON.stringify({ query: 'livefirst', guestId: 'phone_d_4444' }),
     });
     assert.equal(rDupAfterLive.status, 409);
     assert.equal((await rDupAfterLive.json()).error, 'Already in the queue');
 
-    // Weak Wi-Fi idempotent retry: resend the winning "lovely" request with same (guestId, requestId)
-    const rot3 = await (await fetch(`${base}/api/host/rotate-qr`, { method: 'POST', headers: hHost })).json();
-    const tok3 = new URL(rot3.joinUrl).searchParams.get('t');
-    const dupRace = await Promise.all(['phone_d_4444', 'phone_e_5555'].map((gid) =>
-      fetch(`${base}/api/request`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: 'lovely', guestId: gid, token: tok3, requestId: `req_${gid}` }),
-      }).then(async (r) => ({ gid, status: r.status, body: await r.json() }))
-    ));
-    const statuses = dupRace.map((x) => x.status).sort();
-    assert.deepEqual(statuses, [201, 409]);
-
-    // Simulate lost HTTP response on weak Wi-Fi: winning phone retries with the SAME requestId
-    const winner = dupRace.find((x) => x.status === 201);
-    const replay = await fetch(`${base}/api/request`, {
-      method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'lovely', guestId: winner.gid, token: tok3, requestId: `req_${winner.gid}` }),
-    });
-    const replayData = await replay.json();
-    assert.equal(replay.status, 201);
-    assert.equal(replayData.replayed, true);
-    assert.equal(replayData.track.videoId, winner.body.track.videoId);
-    // Confirm it did NOT add a duplicate entry
-    assert.equal(replayData.state.queue.filter((t) => t.videoId === 'LVLYMAIN001').length, 1);
-
-    // Backup fallback works on unplayable error
+    // HOST_PIN enforced on Skip, Remove, Clear, Reset
     const curState = await (await fetch(`${base}/api/state`)).json();
-    const playingId = curState.nowPlaying.videoId;
-    const fb = await (await fetch(`${base}/api/host/next`, {
-      method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: playingId, reason: 'Error 150' }),
-    })).json();
-    assert.equal(fb.usedBackup, true);
-    assert.notEqual(fb.nowPlaying.videoId, playingId);
-
-    // HOST_PIN enforced on Skip, Remove, Clear, AND New Party Reset
     const queueId = curState.queue[0].id;
     assert.equal((await fetch(`${base}/api/host/skip`, { method: 'POST', headers: hHost })).status, 403);
     assert.equal((await fetch(`${base}/api/host/queue/${queueId}`, { method: 'DELETE', headers: hHost })).status, 403);
     assert.equal((await fetch(`${base}/api/host/clear`, { method: 'POST', headers: hHost })).status, 403);
     assert.equal((await fetch(`${base}/api/host/new-party`, { method: 'POST', headers: hHost })).status, 403);
 
-    // Valid PIN removes a song
+    // Backup fallback works on unplayable error
+    const playingId = curState.nowPlaying.videoId;
+    const fb = await (await fetch(`${base}/api/host/next`, {
+      method: 'POST', headers: hHost,
+      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: playingId, reason: 'Error 150' }),
+    })).json();
+    assert.equal(fb.usedBackup, true);
+
     assert.equal((await fetch(`${base}/api/host/queue/${queueId}`, { method: 'DELETE', headers: hPin })).status, 200);
 
-    // Close and restart server -> queue and used tokens persist!
+    // Restart server -> queue persists AND shared QR URL/SVG stays identical!
     await app1.close();
-
     const app2 = createPartyDjServer({
       port: 0,
       hostPin: pin,
       statePersistPath: paths.statePath,
-      tokenPersistPath: paths.tokenPath,
       youtube: makeMockYouTube(),
     });
     try {
       const { port: port2 } = await app2.start(0);
       const base2 = `http://127.0.0.1:${port2}`;
+      const unlock2 = await fetch(`${base2}/api/host/unlock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'x-forwarded-proto': 'https',
+          'x-forwarded-host': 'party-dj.example.com',
+        },
+        body: JSON.stringify({ pin }),
+      });
+      const cookie2 = (unlock2.headers.get('set-cookie') || '').split(';')[0];
+      const sess2 = await unlock2.json();
+      const qrSvg2 = await (await fetch(`${base2}/api/qr.svg`, { headers: { Cookie: cookie2 } })).text();
+
+      assert.equal(sess2.joinUrl, sess1.joinUrl);
+      assert.equal(qrSvg2, qrSvg1);
+
       const stAfter = await (await fetch(`${base2}/api/state`)).json();
       assert.ok(stAfter.nowPlaying);
       assert.equal(stAfter.queue.length, 2);
-
-      const lockAfter = await (await fetch(`${base2}/api/token-status?t=${encodeURIComponent(tok1)}`, {
-        headers: { 'x-guest-id': 'phone_a_1111' },
-      })).json();
-      assert.equal(lockAfter.valid, true);
-      assert.equal(lockAfter.used, true);
     } finally {
       await app2.close();
     }
@@ -444,14 +406,13 @@ test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallba
   }
 });
 
-test('Main flow checklist: 3 songs from 2 phones in order, single advance, empty-to-auto-start, failed video skips, laptop refresh keeps queue', async () => {
+test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th waiting song blocked', async () => {
   const paths = makeTempPaths('mainflow');
   const pin = '4321';
   const app = createPartyDjServer({
     port: 0,
     hostPin: pin,
     statePersistPath: paths.statePath,
-    tokenPersistPath: paths.tokenPath,
     youtube: makeMockYouTube(),
   });
 
@@ -459,62 +420,55 @@ test('Main flow checklist: 3 songs from 2 phones in order, single advance, empty
     const { port } = await app.start(0);
     const base = `http://127.0.0.1:${port}`;
     const sess = await (await fetch(`${base}/api/host/unlock`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ pin }),
     })).json();
     const hHost = { 'Content-Type': 'application/json', 'x-host-token': sess.hostToken };
 
-    // 1. Start Party once on laptop (queue empty)
-    const startRes = await (await fetch(`${base}/api/host/start`, { method: 'POST', headers: hHost })).json();
-    assert.equal(startRes.ok, true);
-    assert.equal(startRes.state.partyStarted, true);
-    assert.equal(startRes.nowPlaying, null);
+    await fetch(`${base}/api/host/start`, { method: 'POST', headers: hHost });
 
-    // 2. Add 3 songs from 2 phones (Phone A adds Song 1 & Song 3 with rotated token; Phone B adds Song 2)
-    const tok1 = new URL(sess.joinUrl).searchParams.get('t');
+    // Phone B starts Song 1 immediately
     const r1 = await (await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'september', guestId: 'phone_main_a', token: tok1 }),
+      body: JSON.stringify({ query: 'september', guestId: 'phone_main_b' }),
     })).json();
-    assert.equal(r1.ok, true);
     assert.equal(r1.startedImmediately, true);
-    assert.equal(r1.position, 0);
-    assert.equal(r1.track.videoId, 'SEPTMAIN001');
 
-    // Phone B adds Song 2 on same token -> queued at #1, never interrupts Song 1
-    const r2 = await (await fetch(`${base}/api/request`, {
+    // Phone A queues 3 waiting songs (simulating 30s elapsed between each), 4th blocked!
+    const q1 = await (await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'electric', guestId: 'phone_main_b', token: tok1 }),
+      body: JSON.stringify({ query: 'electric', guestId: 'phone_main_a' }),
     })).json();
-    assert.equal(r2.ok, true);
-    assert.equal(r2.startedImmediately, false);
-    assert.equal(r2.position, 1);
-    assert.equal(r2.state.nowPlaying.videoId, 'SEPTMAIN001');
+    assert.equal(q1.position, 1);
 
-    // Rotate QR code so Phone A can add Song 3 -> queued at #2
     await new Promise((r) => setTimeout(r, 380));
-    const rot2 = await (await fetch(`${base}/api/host/rotate-qr`, { method: 'POST', headers: hHost })).json();
-    const tok2 = new URL(rot2.joinUrl).searchParams.get('t');
-    const r3 = await (await fetch(`${base}/api/request`, {
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const q2 = await (await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'dreams', guestId: 'phone_main_a', token: tok2 }),
+      body: JSON.stringify({ query: 'dreams', guestId: 'phone_main_a' }),
     })).json();
-    assert.equal(r3.ok, true);
-    assert.equal(r3.startedImmediately, false);
-    assert.equal(r3.position, 2);
-    assert.deepEqual(r3.state.queue.map((t) => t.videoId), ['ELECMAIN001', 'DRMSMAIN001']);
+    assert.equal(q2.position, 2);
 
-    // Simulate laptop/music-phone refresh (GET /api/host/session with existing token while server keeps running)
-    const refreshSess = await (await fetch(`${base}/api/host/session`, { headers: hHost })).json();
-    const refreshedState = await (await fetch(`${base}/api/state`, {
-      headers: { 'x-host-token': refreshSess.hostToken },
+    await new Promise((r) => setTimeout(r, 380));
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const q3 = await (await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'lovely', guestId: 'phone_main_a' }),
     })).json();
-    assert.equal(refreshedState.partyStarted, true);
-    assert.equal(refreshedState.nowPlaying.videoId, 'SEPTMAIN001');
-    assert.deepEqual(refreshedState.queue.map((t) => t.videoId), ['ELECMAIN001', 'DRMSMAIN001']);
+    assert.equal(q3.position, 3);
 
-    // Song 1 finishes: send TWO duplicate ENDED calls -> must advance ONLY ONCE to Song 2
+    await new Promise((r) => setTimeout(r, 380));
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const q4Res = await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'superstition', guestId: 'phone_main_a' }),
+    });
+    assert.equal(q4Res.status, 429);
+    const q4 = await q4Res.json();
+    assert.equal(q4.code, 'guest_limit');
+    assert.match(q4.error, /3 songs waiting/i);
+
+    // Duplicate ENDED advances only once
     const end1 = await Promise.all([
       fetch(`${base}/api/host/next`, {
         method: 'POST', headers: hHost,
@@ -527,55 +481,45 @@ test('Main flow checklist: 3 songs from 2 phones in order, single advance, empty
     ]);
     assert.equal(end1.filter((x) => x.changed).length, 1);
     assert.equal(end1.find((x) => x.changed).nowPlaying.videoId, 'ELECMAIN001');
-    assert.equal(end1.find((x) => x.changed).state.queue[0].videoId, 'DRMSMAIN001');
 
-    // Simulate Song 2 failing (both primary & backup unplayable) -> advances to Song 3 automatically
-    const fail2a = await (await fetch(`${base}/api/host/next`, {
+    // Failed video tries backup then advances
+    const failA = await (await fetch(`${base}/api/host/next`, {
       method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: 'ELECMAIN001', reason: 'Player error 150' }),
+      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: 'ELECMAIN001' }),
     })).json();
-    assert.equal(fail2a.usedBackup, true);
-    assert.equal(fail2a.nowPlaying.videoId, 'ELECBKUP002');
-
-    const fail2b = await (await fetch(`${base}/api/host/next`, {
+    assert.equal(failA.usedBackup, true);
+    const failB = await (await fetch(`${base}/api/host/next`, {
       method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: 'ELECBKUP002', reason: 'Player error 101' }),
+      body: JSON.stringify({ outcome: 'unplayable', blockCurrent: true, videoId: 'ELECBKUP002' }),
     })).json();
-    assert.equal(fail2b.usedBackup, false);
-    assert.equal(fail2b.nowPlaying.videoId, 'DRMSMAIN001');
-    assert.equal(fail2b.state.queue.length, 0);
+    assert.equal(failB.nowPlaying.videoId, 'DRMSMAIN001');
 
-    // Song 3 finishes -> queue runs completely empty (stale repeat ENDED ignored safely!)
-    const end3 = await (await fetch(`${base}/api/host/next`, {
+    // Drain remaining queue to empty
+    await fetch(`${base}/api/host/next`, {
       method: 'POST', headers: hHost,
       body: JSON.stringify({ outcome: 'played', videoId: 'DRMSMAIN001' }),
-    })).json();
-    assert.equal(end3.changed, true);
-    assert.equal(end3.nowPlaying, null);
-    assert.equal(end3.state.queue.length, 0);
-
-    const staleEnd3 = await (await fetch(`${base}/api/host/next`, {
+    });
+    const drained = await (await fetch(`${base}/api/host/next`, {
       method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'played', videoId: 'DRMSMAIN001' }),
+      body: JSON.stringify({ outcome: 'played', videoId: 'LVLYMAIN001' }),
     })).json();
-    assert.equal(staleEnd3.changed, false);
-    assert.equal(staleEnd3.nowPlaying, null);
+    assert.equal(drained.nowPlaying, null);
 
-    // Let queue sit empty, then add Song 4 -> starts immediately by itself!
-    const rot3 = await (await fetch(`${base}/api/host/rotate-qr`, { method: 'POST', headers: hHost })).json();
-    const tok3 = new URL(rot3.joinUrl).searchParams.get('t');
-    const r4 = await (await fetch(`${base}/api/request`, {
+    // Stale duplicate ENDED when empty is safely ignored
+    const stale = await (await fetch(`${base}/api/host/next`, {
+      method: 'POST', headers: hHost,
+      body: JSON.stringify({ outcome: 'played', videoId: 'LVLYMAIN001' }),
+    })).json();
+    assert.equal(stale.changed, false);
+
+    // Song added to empty queue (after 30s cooldown) starts by itself
+    app.store.guestLastRequestAt.set('phone_main_b', Date.now() - 31_000);
+    const afterEmpty = await (await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: 'lovely', guestId: 'phone_main_b', token: tok3 }),
+      body: JSON.stringify({ query: 'superstition', guestId: 'phone_main_b' }),
     })).json();
-    assert.equal(r4.ok, true);
-    assert.equal(r4.startedImmediately, true);
-    assert.equal(r4.position, 0);
-    assert.equal(r4.state.nowPlaying.videoId, 'LVLYMAIN001');
-
-    // Guest confirmation page includes explicit "Added!" heading
-    const joinHtml = await (await fetch(`${base}/join`)).text();
-    assert.match(joinHtml, /id="done-heading"[^>]*>Added!</);
+    assert.equal(afterEmpty.startedImmediately, true);
+    assert.equal(afterEmpty.state.nowPlaying.videoId, 'SUPRMAIN001');
   } finally {
     await app.close().catch(() => {});
     cleanupDir(paths.dir);

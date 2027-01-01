@@ -7,7 +7,6 @@ const path = require('node:path');
 const fs = require('node:fs');
 
 const { QueueStore } = require('../lib/queueStore');
-const { TokenManager } = require('../lib/tokenManager');
 const {
   extractYouTubeVideoId,
   parseIsoDurationToSeconds,
@@ -170,57 +169,28 @@ test('QueueStore tries backup results from the same search before advancing to t
   assert.equal(fb3.nowPlaying.videoId, 'NEXTSONG222');
 });
 
-test('QueueStore defaults to no 30s cooldown and max 3 waiting per phone', () => {
+test('QueueStore defaults to 30s cooldown and max 3 waiting per phone', () => {
   const store = new QueueStore();
-  assert.equal(store.state.settings.requestCooldownMs, 0);
+  assert.equal(store.state.settings.requestCooldownMs, 30_000);
   assert.equal(store.state.settings.maxQueuePerGuest, 3);
 
   assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM1111111', title: 'One' }), { guestId: 'phone_spam_1' }).ok, true);
+
+  // Second request within 30s is blocked with clear message
+  const tooSoon = store.addTrack(makeVideo({ videoId: 'SPAM2222222', title: 'Two' }), { guestId: 'phone_spam_1' });
+  assert.equal(tooSoon.ok, false);
+  assert.equal(tooSoon.code, 'cooldown');
+  assert.match(tooSoon.error, /wait \d+s/i);
+
+  // After 30s elapses, Phone 1 can add up to 3 waiting songs; 4th is blocked
+  store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
   assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM2222222', title: 'Two' }), { guestId: 'phone_spam_1' }).ok, true);
+
+  store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
   assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM3333333', title: 'Three' }), { guestId: 'phone_spam_1' }).ok, true);
+
+  store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
   const fourth = store.addTrack(makeVideo({ videoId: 'SPAM4444444', title: 'Four' }), { guestId: 'phone_spam_1' });
   assert.equal(fourth.ok, false);
   assert.equal(fourth.code, 'guest_limit');
-});
-
-test('TokenManager rotates every 60s, expires at 5m, allows multiple phones, and enforces one song per phone', () => {
-  let now = 1_000_000;
-  const tm = new TokenManager({
-    rotateMs: 60_000,
-    ttlMs: 300_000,
-    nowFn: () => now,
-  });
-
-  const t1 = tm.getCurrent().token;
-  assert.ok(t1.length >= 12);
-
-  // Missing token rejected
-  assert.equal(tm.check('', 'phone_a').reason, 'missing');
-
-  // Phone A and Phone B can both use the same token once
-  assert.equal(tm.check(t1, 'phone_a').reason, 'ok');
-  assert.equal(tm.check(t1, 'phone_b').reason, 'ok');
-
-  tm.markUsed(t1, 'phone_a');
-  assert.equal(tm.check(t1, 'phone_a').used, true);
-  assert.equal(tm.check(t1, 'phone_b').used, false);
-
-  // After 61 seconds, current token rotates to t2, while t1 stays valid for Phone B until 5m
-  now += 61_000;
-  const t2 = tm.getCurrent().token;
-  assert.notEqual(t2, t1);
-  assert.equal(tm.check(t1, 'phone_a').used, true);
-  assert.equal(tm.check(t1, 'phone_b').reason, 'ok');
-  assert.equal(tm.check(t2, 'phone_a').reason, 'ok');
-
-  // Persistence preserves used state
-  const tm2 = new TokenManager({ nowFn: () => now });
-  tm2.importState(tm.exportState());
-  assert.equal(tm2.check(t1, 'phone_a').used, true);
-  assert.equal(tm2.check(t2, 'phone_a').reason, 'ok');
-
-  // After 5 full minutes from t1 issue time, t1 expires
-  now = 1_000_000 + 300_000;
-  assert.equal(tm.check(t1, 'phone_b').reason, 'expired');
-  assert.equal(tm.check(t2, 'phone_a').reason, 'ok');
 });

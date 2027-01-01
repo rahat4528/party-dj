@@ -26,7 +26,6 @@
     btnQrExpand: document.getElementById('btn-qr-expand'),
     qrImg: document.getElementById('qr-img'),
     qrPublicUrl: document.getElementById('qr-public-url'),
-    qrCountdown: document.getElementById('qr-countdown'),
     upNextList: document.getElementById('up-next-list'),
     upNextEmpty: document.getElementById('up-next-empty'),
     upNextMore: document.getElementById('up-next-more'),
@@ -36,7 +35,6 @@
     btnMute: document.getElementById('btn-mute'),
     btnTogglePauseQueue: document.getElementById('btn-toggle-pause-queue'),
     btnOpenAdd: document.getElementById('btn-open-add'),
-    btnRotateQr: document.getElementById('btn-rotate-qr'),
     volumeSlider: document.getElementById('volume-slider'),
     btnClearQueue: document.getElementById('btn-clear-queue'),
     hostQueueList: document.getElementById('host-queue-list'),
@@ -51,7 +49,6 @@
     qrDialog: document.getElementById('qr-dialog'),
     qrModalImg: document.getElementById('qr-modal-img'),
     qrModalUrl: document.getElementById('qr-modal-url'),
-    qrModalCountdown: document.getElementById('qr-modal-countdown'),
     addDialog: document.getElementById('add-dialog'),
     hostSearchForm: document.getElementById('host-search-form'),
     hostSearchInput: document.getElementById('host-search-input'),
@@ -89,7 +86,6 @@
   let appState = null;
   let isActivePlayer = true;
   let lastQrUrl = '';
-  let qrRotateAt = 0;
   let lastOrderKey = '';
   const upNextNodes = new Map();
 
@@ -254,25 +250,15 @@
 
   function applyQrPayload(payload) {
     if (!payload || !payload.joinUrl) return;
-    qrRotateAt = Number(payload.qrRotateAt) || 0;
-    const displayUrl = payload.joinDisplayUrl || payload.joinUrl.split('?')[0];
+    const displayUrl = payload.joinDisplayUrl || payload.joinUrl;
     els.qrModalUrl.textContent = displayUrl;
     if (els.qrPublicUrl) els.qrPublicUrl.textContent = displayUrl;
     if (payload.joinUrl !== lastQrUrl) {
       lastQrUrl = payload.joinUrl;
-      const src = `/api/qr.svg?hostKey=${encodeURIComponent(hostToken || '')}&v=${Date.now()}`;
+      const src = `/api/qr.svg?hostKey=${encodeURIComponent(hostToken || '')}`;
       els.qrImg.src = src;
       els.qrModalImg.src = src;
     }
-    updateQrCountdown();
-  }
-
-  function updateQrCountdown() {
-    if (!qrRotateAt) return;
-    const secs = Math.max(0, Math.ceil((qrRotateAt - Date.now()) / 1000));
-    const label = `New code in ${secs}s`;
-    els.qrCountdown.textContent = label;
-    els.qrModalCountdown.textContent = label;
   }
 
   function renderUpNext(queue) {
@@ -376,7 +362,6 @@
       applyQrPayload({
         joinUrl: state.joinUrl,
         joinDisplayUrl: state.joinDisplayUrl,
-        qrRotateAt: state.qrRotateAt,
       });
     }
 
@@ -688,15 +673,6 @@
     }
   });
 
-  els.btnRotateQr.addEventListener('click', async () => {
-    try {
-      applyQrPayload(await hostFetch('/api/host/rotate-qr', { method: 'POST' }));
-      toasts.show('New QR code ready', 'info', 2200);
-    } catch (err) {
-      toasts.show(err.message, 'info');
-    }
-  });
-
   els.btnClearQueue.addEventListener('click', () => {
     runWithPin('clear all waiting songs', async (pin) => {
       await hostFetch('/api/host/clear', { method: 'POST', headers: { 'x-host-pin': pin } });
@@ -892,7 +868,6 @@
         isActivePlayer = Boolean(active);
         if (appState) renderState(appState);
       });
-      socket.on('host:qr', applyQrPayload);
       socket.on('state:update', renderState);
       socket.on('disconnect', () => {
         showNotice('Reconnecting...');
@@ -910,6 +885,5 @@
     }
   }
 
-  setInterval(updateQrCountdown, 1000);
   init();
 })();

@@ -20,7 +20,7 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 > **Free-tier limits on Render (important):**
 > - **0.1 CPU, 512 MB RAM, 750 free hours/month.**
 > - **15-minute idle spin-down:** If nobody sends HTTP or WebSocket traffic for 15 minutes, Render puts the server to sleep (it wakes back up in ~30–60 seconds on the next visit). While `/host` stays open, Socket.IO heartbeats keep it awake.
-> - **Ephemeral disk:** Render Free wipes local files (`data/party-state.json` and `data/qr-tokens.json`) whenever the server restarts, redeploys, or spins down. That means **a server restart on Render Free resets the queue** unless you later connect a persistent external database (like Redis or Postgres).
+> - **Ephemeral disk:** Render Free wipes local files (`data/party-state.json`) whenever the server restarts, redeploys, or spins down. That means **a server restart on Render Free resets the queue** unless you later connect a persistent external database (like Redis or Postgres).
 
 ## Quick start (Windows, local Wi-Fi)
 
@@ -33,18 +33,19 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 
 ## What the app does
 
-1. **Laptop host screen (`/host`)** shows a large YouTube video player, the current song title, the next 5 songs, and a QR code that rotates every **60 seconds**.
-2. **Phone page (`/join`)** gives each guest one song box and one **Add song** button.
-3. The server searches YouTube (never exposing your API key), picks the first relevant embeddable video, and saves backup matches from the same search.
-4. If nothing is playing (after you click **Start Party** once), the song starts immediately — even after the queue runs empty. Otherwise it joins the queue and never interrupts the current song.
+1. **Main screen (`/host`)** shows a large YouTube video player, the current song title, the next 5 songs, and **one shared QR code** for the whole party.
+2. **Phone page (`/join`)** gives each guest one song box and one **Add song** button. Sound plays only on `/host`.
+3. The server searches YouTube using the official YouTube Data API v3 (never exposing your API key), picks the first relevant embeddable video, and saves backup matches from the same search.
+4. If nothing is playing (after you tap **Start Party** once), the song starts immediately — even after the queue runs empty. Otherwise it joins the queue and never interrupts the current song.
 5. Songs play in strict **first-in, first-out** order. If a video fails to play, the server tries a backup match from the same search, then moves to the next song automatically.
 6. **Fair-play rules:**
-   - One song per phone per QR code (tokens expire after 5 minutes; failed requests do not use up a turn)
+   - One shared QR code for the whole party (guests can add more songs without rescanning)
+   - 30-second gap between requests per phone (failed requests do not start the timer)
    - Maximum 3 waiting songs per phone
    - Duplicate songs show `"Already in the queue"`
-   - Only the host, using `HOST_PIN`, can skip, remove, clear the queue, or reset the party
+   - Only the host, using `HOST_PIN`, can open `/host`, skip, remove, clear the queue, or reset the party
 
-The queue and used QR tokens are saved in `data/party-state.json` and `data/qr-tokens.json` so a refresh or server restart keeps your queue.
+The queue is saved in `data/party-state.json` so a refresh or local server restart keeps your queue.
 
 ## What to install
 
@@ -123,8 +124,7 @@ party-dj/
 ├── server.js               # Express + Socket.IO server, API routes, PIN & token guards
 ├── lib/
 │   ├── network.js          # Local Wi-Fi IP detection (prefers real LAN over virtual adapters)
-│   ├── queueStore.js       # FIFO queue, backup fallback, atomic JSON persistence
-│   ├── tokenManager.js     # Rotating 60s QR tokens with 5-minute expiry
+│   ├── queueStore.js       # FIFO queue, 30s cooldown, backup fallback, atomic JSON persistence
 │   ├── validators.js       # Input sanitization, YouTube URL parsing, eligibility checks
 │   └── youtubeService.js   # Server-only official YouTube Data API v3 search, caching & oEmbed checks
 ├── public/
@@ -153,7 +153,7 @@ party-dj/
 | **"Search isn't working" / search limit reached** | Your daily YouTube API quota may be used up or `YOUTUBE_API_KEY` may be invalid/restricted. Queued songs keep playing normally. Double-check `.env` and your Google Cloud Console quota/restrictions. |
 | **Error: `Cannot find module '...'`** | Run `npm install` inside the project folder and restart the server. |
 | **Port 3000 is already in use** | Close any older Party DJ window, or set `PORT=3001` in `.env` and restart. |
-| **Guest sees "Scan the new QR code to add another"** | Each QR code allows one song per phone. Wait for the countdown on `/host` to refresh the QR code, then scan the new one. |
+| **Guest sees "Please wait Xs before adding another song."** | There is a 30-second gap between accepted requests from the same phone. Wait for the countdown to finish and try again. |
 | **Forgot `HOST_PIN`** | Open your local `.env` file on the laptop to view or change `HOST_PIN`, then restart the server. |
 
 ## Important notes & YouTube terms

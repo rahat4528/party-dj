@@ -41,17 +41,17 @@
       <button id="add-btn" type="submit" class="btn btn-accent add-btn">Add song</button>
     </form>
 
-    <!-- After adding (replaces box and button) -->
+    <!-- Confirmation banner (box stays visible and clears so guests can add more) -->
     <section id="done-card" class="done-card" aria-live="polite" hidden>
       <div id="done-tick" class="done-tick" aria-hidden="true">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
           <path d="M20 6 9 17l-5-5"></path>
         </svg>
       </div>
-      <div id="done-heading" class="done-heading" hidden>Added!</div>
+      <div id="done-heading" class="done-heading">Added!</div>
       <div id="done-song-title" class="done-title" hidden></div>
       <div id="done-position" class="done-position" hidden></div>
-      <p id="done-message" class="done-message">Scan the new QR code to add another</p>
+      <p id="done-message" class="done-message" hidden></p>
     </section>
 
     <!-- 4. One short status message -->

@@ -5,7 +5,7 @@
   const { createSvgIcon, reorderNodes, bindImeSafeEnterSubmit } = window.BBQ;
 
   const STORAGE_GUEST_ID = 'party_dj_guest_id';
-  const STORAGE_ADDED_PREFIX = 'party_dj_added_';
+  const STORAGE_LAST_ADDED = 'party_dj_last_added';
 
   function randomId(prefix, len) {
     const chars = 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789';
@@ -32,19 +32,17 @@
     }
   }
 
-  function saveAddedInfo(token, info) {
-    if (!token) return;
+  function saveLastAdded(info) {
     try {
-      sessionStorage.setItem(STORAGE_ADDED_PREFIX + token, JSON.stringify(info));
+      sessionStorage.setItem(STORAGE_LAST_ADDED, JSON.stringify(info));
     } catch {
       // ignore
     }
   }
 
-  function loadAddedInfo(token) {
-    if (!token) return null;
+  function loadLastAdded() {
     try {
-      const raw = sessionStorage.getItem(STORAGE_ADDED_PREFIX + token);
+      const raw = sessionStorage.getItem(STORAGE_LAST_ADDED);
       return raw ? JSON.parse(raw) : null;
     } catch {
       return null;
@@ -79,7 +77,6 @@
   els.clearBtn.appendChild(createSvgIcon('close'));
 
   const guestId = loadGuestId();
-  const scanToken = new URLSearchParams(window.location.search).get('t') || '';
 
   let socket = null;
   let appState = null;
@@ -88,7 +85,9 @@
   let busySending = false;
   let pendingRequestId = null;
   let pendingQuery = '';
-  let lastAdded = loadAddedInfo(scanToken);
+  let lastAdded = loadLastAdded();
+  let cooldownUntil = 0;
+  let cooldownTimer = null;
   let playback = { state: 'idle', currentTime: 0, duration: 0, updatedAt: Date.now() };
   let isSocketOnline = false;
 
@@ -103,11 +102,10 @@
     els.retryBtn.hidden = !showRetry;
   }
 
-  function showLockedView({ showTick, title, positionText, message }) {
-    els.requestForm.hidden = true;
+  function showAddedCard({ title, positionText }) {
     els.doneCard.hidden = false;
-    els.doneTick.hidden = !showTick;
-    if (els.doneHeading) els.doneHeading.hidden = !showTick;
+    els.doneTick.hidden = false;
+    if (els.doneHeading) els.doneHeading.hidden = false;
     if (title) {
       els.doneSongTitle.textContent = title;
       els.doneSongTitle.hidden = false;
@@ -120,19 +118,35 @@
     } else {
       els.donePosition.hidden = true;
     }
-    els.doneMessage.textContent = message || 'Scan the new QR code to add another';
+    updateCooldownHint();
   }
 
-  function showInputView() {
-    els.doneCard.hidden = true;
-    els.requestForm.hidden = false;
-    applyPausedState();
+  function updateCooldownHint() {
+    if (!els.doneMessage) return;
+    const secs = Math.max(0, Math.ceil((cooldownUntil - Date.now()) / 1000));
+    if (secs > 0) {
+      els.doneMessage.textContent = `You can add another song in ${secs}s`;
+      els.doneMessage.hidden = false;
+    } else {
+      els.doneMessage.hidden = true;
+      clearInterval(cooldownTimer);
+      cooldownTimer = null;
+    }
+  }
+
+  function startCooldown(ms) {
+    const duration = Math.max(0, Number(ms) || 0);
+    if (duration <= 0) return;
+    cooldownUntil = Date.now() + duration;
+    updateCooldownHint();
+    clearInterval(cooldownTimer);
+    cooldownTimer = setInterval(updateCooldownHint, 1000);
   }
 
   function applyPausedState() {
     const paused = Boolean(appState?.settings?.queuePaused);
     els.addBtn.disabled = busySending || paused;
-    if (paused && els.doneCard.hidden && !busySending) {
+    if (paused && !busySending) {
       setStatus('Song requests are paused right now.');
     }
   }
@@ -213,7 +227,7 @@
     lastOrderKey = orderKey;
 
     // Keep confirmed song's live queue position up to date (trackId stays stable across backups)
-    if (lastAdded && (lastAdded.trackId || lastAdded.videoId) && !els.doneCard.hidden && !els.doneTick.hidden) {
+    if (lastAdded && (lastAdded.trackId || lastAdded.videoId) && !els.doneCard.hidden) {
       const matchTrack = (t) =>
         Boolean(t) &&
         ((lastAdded.trackId && t.id === lastAdded.trackId) ||
@@ -252,44 +266,14 @@
   function plainErrorMessage(data, status) {
     if (data?.code === 'already_queued' || data?.code === 'now_playing') return 'Already in the queue';
     if (data?.code === 'no_results') return "Couldn't find that song. Try adding the singer's name.";
-    if (data?.code === 'guest_limit') return 'You already have 3 songs waiting.';
+    if (data?.code === 'guest_limit') return 'You already have 3 songs waiting in the queue.';
+    if (data?.code === 'cooldown') return data.error || 'Please wait a moment before adding another song.';
     if (data?.code === 'queue_paused') return 'Song requests are paused right now.';
     if (data?.code === 'missing_api_key' || data?.code === 'invalid_api_key' || data?.code === 'api_forbidden' || data?.code === 'quota_exceeded') {
       return "Search isn't working right now. Music keeps playing.";
     }
     if (status === 429 && !data?.error) return 'Wait a moment and try again.';
     return data?.error || "Couldn't add that song. Try again.";
-  }
-
-  async function checkTokenStatus() {
-    try {
-      const res = await fetch(
-        `/api/token-status?t=${encodeURIComponent(scanToken)}`,
-        { headers: { 'x-guest-id': guestId } }
-      );
-      if (!res.ok) return;
-      const data = await res.json();
-      if (!data.valid) {
-        const msg =
-          data.reason === 'missing'
-            ? 'Scan the QR code on the laptop to add a song'
-            : 'This QR code expired. Scan the new one on the laptop';
-        showLockedView({ showTick: false, title: '', positionText: '', message: msg });
-        return;
-      }
-      if (data.used) {
-        showLockedView({
-          showTick: true,
-          title: lastAdded?.title || '',
-          positionText: lastAdded?.positionText || '',
-          message: 'Scan the new QR code to add another',
-        });
-        return;
-      }
-      showInputView();
-    } catch {
-      // Stay calm when offline; re-check on reconnect
-    }
   }
 
   bindImeSafeEnterSubmit(els.songInput, els.requestForm);
@@ -370,7 +354,6 @@
         body: JSON.stringify({
           query,
           guestId,
-          token: scanToken,
           requestId: pendingRequestId,
         }),
       });
@@ -383,20 +366,7 @@
         }
         pendingRequestId = null;
         pendingQuery = '';
-        if (data.locked) {
-          showLockedView({
-            showTick: data.code === 'token_used',
-            title: data.code === 'token_used' ? lastAdded?.title || '' : '',
-            positionText: data.code === 'token_used' ? lastAdded?.positionText || '' : '',
-            message:
-              data.code === 'token_used'
-                ? 'Scan the new QR code to add another'
-                : 'Scan the new QR code on the laptop',
-          });
-          setStatus('');
-        } else {
-          setStatus(plainErrorMessage(data, res.status));
-        }
+        setStatus(plainErrorMessage(data, res.status));
         return;
       }
 
@@ -415,19 +385,16 @@
         title,
         positionText,
       };
-      saveAddedInfo(scanToken, lastAdded);
+      saveLastAdded(lastAdded);
 
+      // Clear the box right away so guests can type another song without rescanning
       els.songInput.value = '';
       updateClearBtn();
       els.songInput.blur();
       setStatus('');
 
-      showLockedView({
-        showTick: true,
-        title,
-        positionText,
-        message: 'Scan the new QR code to add another',
-      });
+      startCooldown(data.cooldownMs ?? appState?.settings?.requestCooldownMs ?? 30000);
+      showAddedCard({ title, positionText });
     } catch {
       setStatus("Couldn't reach Party DJ. Tap Retry.", { showRetry: true });
     } finally {
@@ -455,7 +422,6 @@
   window.addEventListener('online', () => {
     updateConnection(isSocketOnline);
     refreshState();
-    checkTokenStatus();
     if (socket && !socket.connected) socket.connect();
   });
 
@@ -464,13 +430,11 @@
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'visible') {
       refreshState();
-      checkTokenStatus();
       if (socket && !socket.connected) socket.connect();
     }
   });
 
   refreshState();
-  checkTokenStatus();
 
   socket = window.io({
     auth: { role: 'guest', guestId },
@@ -482,7 +446,6 @@
   socket.on('connect', () => {
     updateConnection(true);
     refreshState();
-    checkTokenStatus();
   });
 
   socket.on('disconnect', () => updateConnection(false));
