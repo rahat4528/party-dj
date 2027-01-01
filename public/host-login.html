@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Party DJ — Host</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/shared.css">
+  <link rel="stylesheet" href="css/guest.css">
+</head>
+<body>
+  <main class="phone-screen">
+    <header class="phone-header">
+      <h1>Party DJ</h1>
+    </header>
+
+    <form id="unlock-form" class="request-form">
+      <label for="host-pin-input" class="section-label">Enter host PIN to open music screen</label>
+      <input
+        id="host-pin-input"
+        class="song-box mono"
+        type="password"
+        inputmode="numeric"
+        enterkeyhint="go"
+        autocomplete="current-password"
+        maxlength="24"
+        placeholder="Host PIN"
+        required
+      >
+      <button id="unlock-btn" type="submit" class="btn btn-accent add-btn">Open host screen</button>
+    </form>
+
+    <div id="unlock-status" class="status-row" role="alert" hidden>
+      <span id="unlock-status-text"></span>
+    </div>
+
+    <section class="now-playing">
+      <a href="/join" class="btn btn-surface" style="width:100%;">Add a song instead</a>
+    </section>
+  </main>
+
+  <script src="js/host-login.js"></script>
+</body>
+</html>

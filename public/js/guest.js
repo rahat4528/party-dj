@@ -378,7 +378,7 @@
 
       if (!res.ok || !data.ok) {
         if (res.status >= 500) {
-          setStatus('Weak Wi-Fi. Tap Retry.', { showRetry: true });
+          setStatus("Couldn't reach Party DJ. Tap Retry.", { showRetry: true });
           return;
         }
         pendingRequestId = null;
@@ -429,7 +429,7 @@
         message: 'Scan the new QR code to add another',
       });
     } catch {
-      setStatus('Weak Wi-Fi. Tap Retry.', { showRetry: true });
+      setStatus("Couldn't reach Party DJ. Tap Retry.", { showRetry: true });
     } finally {
       clearTimeout(timer);
       setBusy(false);

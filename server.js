@@ -24,6 +24,33 @@ const {
 
 const MAX_QUERY_LEN = 140;
 
+const HOST_COOKIE_NAME = 'party_dj_host';
+
+function parseCookies(cookieHeader) {
+  const out = Object.create(null);
+  if (typeof cookieHeader !== 'string' || !cookieHeader) return out;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx <= 0) continue;
+    const key = part.slice(0, idx).trim();
+    const val = part.slice(idx + 1).trim();
+    try {
+      out[key] = decodeURIComponent(val);
+    } catch {
+      out[key] = val;
+    }
+  }
+  return out;
+}
+
+function timingSafeEqualStr(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string') return false;
+  const bufA = Buffer.from(a, 'utf8');
+  const bufB = Buffer.from(b, 'utf8');
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
 function createPartyDjServer(options = {}) {
   const PORT = options.port !== undefined
     ? Number(options.port)
@@ -37,7 +64,7 @@ function createPartyDjServer(options = {}) {
   const PUBLIC_URL_ENV =
     (options.publicUrl !== undefined
       ? options.publicUrl
-      : process.env.PUBLIC_URL || process.env.PUBLIC_JOIN_URL || '').trim();
+      : process.env.PUBLIC_URL || process.env.PUBLIC_JOIN_URL || process.env.RENDER_EXTERNAL_URL || '').trim();
   const statePersistPath =
     options.statePersistPath !== undefined
       ? options.statePersistPath
@@ -48,6 +75,7 @@ function createPartyDjServer(options = {}) {
       : path.join(__dirname, 'data', 'qr-tokens.json');
 
   const app = express();
+  app.set('trust proxy', 1);
   const server = http.createServer(app);
   const io = new Server(server, {
     cors: { origin: false },
@@ -201,11 +229,57 @@ function createPartyDjServer(options = {}) {
     });
   }
 
+  function isHttpsRequest(req) {
+    if (req.secure) return true;
+    const proto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
+    return proto === 'https';
+  }
+
+  function setHostCookie(req, res) {
+    const parts = [
+      `${HOST_COOKIE_NAME}=${encodeURIComponent(HOST_KEY)}`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=604800',
+    ];
+    if (isHttpsRequest(req)) parts.push('Secure');
+    res.setHeader('Set-Cookie', parts.join('; '));
+  }
+
+  function clearHostCookie(req, res) {
+    const parts = [
+      `${HOST_COOKIE_NAME}=`,
+      'Path=/',
+      'HttpOnly',
+      'SameSite=Lax',
+      'Max-Age=0',
+    ];
+    if (isHttpsRequest(req)) parts.push('Secure');
+    res.setHeader('Set-Cookie', parts.join('; '));
+  }
+
+  function maybeAdoptPublicOrigin(req) {
+    if (PUBLIC_URL_ENV) return;
+    const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
+    if (!rawHost) return;
+    const hostOnly = rawHost.replace(/:\d+$/, '').toLowerCase();
+    if (hostOnly === 'localhost' || hostOnly === '127.0.0.1' || hostOnly === '[::1]') return;
+    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(hostOnly)) return;
+    const proto = isHttpsRequest(req) ? 'https' : 'http';
+    const candidate = `${proto}://${rawHost}`;
+    if (isValidHttpUrl(candidate)) {
+      selectedJoinBaseUrl = candidate.replace(/\/+$/, '');
+    }
+  }
+
   function isAuthorizedHostRequest(req) {
     const headerToken = req.get('x-host-token') || '';
-    if (headerToken && headerToken === HOST_KEY) return true;
+    if (headerToken && timingSafeEqualStr(headerToken, HOST_KEY)) return true;
     const queryToken = typeof req.query?.hostKey === 'string' ? req.query.hostKey : '';
-    if (queryToken && queryToken === HOST_KEY) return true;
+    if (queryToken && timingSafeEqualStr(queryToken, HOST_KEY)) return true;
+    const cookies = parseCookies(req.headers?.cookie);
+    if (cookies[HOST_COOKIE_NAME] && timingSafeEqualStr(cookies[HOST_COOKIE_NAME], HOST_KEY)) return true;
     return false;
   }
 
@@ -322,17 +396,19 @@ function createPartyDjServer(options = {}) {
   );
 
   app.get('/', (req, res) => {
-    if (isLoopbackAddress(req.ip) || req.query.hostKey === HOST_KEY) {
+    if (isAuthorizedHostRequest(req)) {
+      maybeAdoptPublicOrigin(req);
       return res.sendFile(path.join(__dirname, 'public', 'host.html'));
     }
     return res.redirect(302, '/join');
   });
 
   app.get('/host', (req, res) => {
-    if (isLoopbackAddress(req.ip) || req.query.hostKey === HOST_KEY) {
+    if (isAuthorizedHostRequest(req)) {
+      maybeAdoptPublicOrigin(req);
       return res.sendFile(path.join(__dirname, 'public', 'host.html'));
     }
-    return res.status(403).sendFile(path.join(__dirname, 'public', 'guest.html'));
+    return res.sendFile(path.join(__dirname, 'public', 'host-login.html'));
   });
 
   app.get('/join', (_req, res) => {
@@ -343,10 +419,28 @@ function createPartyDjServer(options = {}) {
     res.json({ ok: true, service: 'party-dj', searchMode: youtube.getSearchMode() });
   });
 
+  app.post('/api/host/unlock', requireHostPin, (req, res) => {
+    maybeAdoptPublicOrigin(req);
+    setHostCookie(req, res);
+    lanInterfaces = detectLanInterfaces(server.address()?.port || PORT || 3000);
+    return res.json({
+      ok: true,
+      hostToken: HOST_KEY,
+      interfaces: lanInterfaces,
+      ...getHostJoinPayload(),
+    });
+  });
+
+  app.post('/api/host/logout', (req, res) => {
+    clearHostCookie(req, res);
+    return res.json({ ok: true });
+  });
+
   app.get('/api/host/session', (req, res) => {
-    if (!isLoopbackAddress(req.ip) && req.query.hostKey !== HOST_KEY) {
-      return res.status(403).json({ ok: false, error: 'Open this screen on the host laptop.' });
+    if (!isAuthorizedHostRequest(req)) {
+      return res.status(403).json({ ok: false, code: 'pin_required', error: 'Enter HOST_PIN to open the host screen.' });
     }
+    maybeAdoptPublicOrigin(req);
     lanInterfaces = detectLanInterfaces(server.address()?.port || PORT || 3000);
     return res.json({
       ok: true,
@@ -378,9 +472,10 @@ function createPartyDjServer(options = {}) {
   });
 
   app.get('/api/qr.svg', async (req, res) => {
-    if (!isLoopbackAddress(req.ip) && req.query.hostKey !== HOST_KEY) {
+    if (!isAuthorizedHostRequest(req)) {
       return res.status(403).json({ ok: false, error: 'Host screen only.' });
     }
+    maybeAdoptPublicOrigin(req);
     try {
       const qr = getHostJoinPayload();
       const svg = await QRCode.toString(qr.joinUrl, {

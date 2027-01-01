@@ -4,7 +4,25 @@ Friends scan a QR code on your laptop, type a song name on their phone, and it p
 
 **Free & open source** under the [MIT License](LICENSE).
 
-## Quick start (Windows)
+## Run online (phones only, no laptop)
+
+You can host Party DJ online for free on **Render** (supports Socket.IO / WebSockets, no credit card required):
+
+1. Go to [https://render.com/](https://render.com/), sign in with GitHub, and click **New → Blueprint** (or **New → Web Service**).
+2. Select your `party-dj` repository (Render reads [`render.yaml`](render.yaml) automatically).
+3. In Render's **Environment Variables** dashboard (never in GitHub!), fill in:
+   - `YOUTUBE_API_KEY` — your own YouTube Data API v3 key (or leave blank to test with `yt-search`)
+   - `HOST_PIN` — your own numeric PIN (required to open `/host` and for Skip/Remove/Clear/Reset)
+   - `PUBLIC_URL` — optional (Render sets `RENDER_EXTERNAL_URL` automatically; set `PUBLIC_URL` to your `https://your-app.onrender.com` if you use a custom domain)
+4. Click **Deploy**, wait for it to go **Live**, and open `https://your-app.onrender.com/host` on your **music phone** (connected to a speaker).
+5. Enter `HOST_PIN`, tap **Start Party** once, and let guests scan the QR code from **Wi-Fi or mobile data**.
+
+> **Free-tier limits on Render (important):**
+> - **0.1 CPU, 512 MB RAM, 750 free hours/month.**
+> - **15-minute idle spin-down:** If nobody sends HTTP or WebSocket traffic for 15 minutes, Render puts the server to sleep (it wakes back up in ~30–60 seconds on the next visit). While `/host` stays open, Socket.IO heartbeats keep it awake.
+> - **Ephemeral disk:** Render Free wipes local files (`data/party-state.json` and `data/qr-tokens.json`) whenever the server restarts, redeploys, or spins down. That means **a server restart on Render Free resets the queue** unless you later connect a persistent external database (like Redis or Postgres).
+
+## Quick start (Windows, local Wi-Fi)
 
 1. Install **Node.js (LTS)** from [https://nodejs.org/](https://nodejs.org/).
 2. Download or clone this repository.

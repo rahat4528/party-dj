@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="color-scheme" content="dark">
-  <title>Party DJ</title>
+  <title>Party DJ — Music Phone</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet">
@@ -15,15 +15,17 @@
 <body>
   <div class="host-screen">
     <header class="host-bar">
-      <h1 id="party-title">Party DJ</h1>
+      <div class="host-title-group">
+        <h1 id="party-title">Party DJ</h1>
+        <p id="awake-note" class="awake-note" hidden>Screen stays awake</p>
+      </div>
       <div class="host-bar-actions">
-        <button id="btn-start-bar" type="button" class="btn btn-accent">Start Party</button>
         <button id="btn-host-menu" type="button" class="btn btn-surface">Host</button>
       </div>
     </header>
 
     <main class="host-layout">
-      <!-- Left: Large video + song title -->
+      <!-- 1. Visible video + song title -->
       <section class="stage-pane" aria-label="Now playing">
         <div class="video-well">
           <iframe
@@ -35,21 +37,13 @@
             allowfullscreen
           ></iframe>
 
-          <div id="overlay-start" class="stage-overlay">
-            <h2>Ready to play</h2>
-            <button id="btn-start-overlay" type="button" class="btn btn-accent btn-lg">Start Party</button>
-          </div>
-
-          <div id="overlay-idle" class="stage-overlay" hidden>
-            <h2>Waiting for a song</h2>
-            <p class="overlay-sub">Scan the code on the right to start.</p>
-          </div>
-
           <div id="overlay-standby" class="stage-overlay" hidden>
-            <h2>Playing in another tab</h2>
+            <h2>Playing on another device</h2>
             <button id="btn-claim-player" type="button" class="btn btn-accent btn-lg">Play here instead</button>
           </div>
         </div>
+
+        <button id="btn-start-bar" type="button" class="btn btn-accent start-party-btn">Start Party</button>
 
         <div id="stage-notice" class="stage-notice" role="alert" hidden>
           <span id="stage-notice-text"></span>
@@ -64,23 +58,23 @@
         </div>
       </section>
 
-      <!-- Right: Large QR code + Up next (5 songs) -->
-      <aside class="side-pane" aria-label="Scan code and up next">
-        <section class="qr-block">
-          <button id="btn-qr-expand" type="button" class="qr-btn" aria-label="Enlarge QR code">
-            <img id="qr-img" src="/api/qr.svg" alt="QR code to add a song">
-          </button>
-          <div class="qr-label">Scan to add a song</div>
-          <div id="qr-countdown" class="qr-sub">New code in 60s</div>
-        </section>
+      <!-- 2. Large QR code -->
+      <section class="qr-block" aria-label="Scan code to join">
+        <button id="btn-qr-expand" type="button" class="qr-btn" aria-label="Enlarge QR code">
+          <img id="qr-img" src="/api/qr.svg" alt="QR code to add a song">
+        </button>
+        <div class="qr-label">Scan to add a song</div>
+        <div id="qr-public-url" class="qr-url"></div>
+        <div id="qr-countdown" class="qr-sub">New code in 60s</div>
+      </section>
 
-        <section class="up-next-block" aria-label="Up next">
-          <h2 class="up-next-heading">Up next</h2>
-          <ol id="up-next-list" class="up-next-list"></ol>
-          <p id="up-next-empty" class="up-next-empty">No songs waiting yet.</p>
-          <p id="up-next-more" class="up-next-more" hidden></p>
-        </section>
-      </aside>
+      <!-- 3. Up next (5 songs) -->
+      <section class="up-next-block" aria-label="Up next">
+        <h2 class="up-next-heading">Up next</h2>
+        <ol id="up-next-list" class="up-next-list"></ol>
+        <p id="up-next-empty" class="up-next-empty">No songs waiting yet.</p>
+        <p id="up-next-more" class="up-next-more" hidden></p>
+      </section>
     </main>
   </div>
 
@@ -147,6 +141,7 @@
         </div>
         <div class="host-footer-actions">
           <button id="btn-save-settings" type="button" class="btn btn-surface">Save settings</button>
+          <button id="btn-lock-host" type="button" class="btn btn-surface">Lock host</button>
           <button id="btn-reset-party" type="button" class="btn btn-ghost">Reset party</button>
         </div>
       </div>

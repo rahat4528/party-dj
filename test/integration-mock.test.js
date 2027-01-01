@@ -184,7 +184,47 @@ test('Full mock server: FIFO, concurrency, duplicates, long input, backup fallba
   try {
     const { port } = await app1.start(0);
     const base = `http://127.0.0.1:${port}`;
-    const sess = await (await fetch(`${base}/api/host/session`)).json();
+    // Unauthenticated /host shows PIN gate (no player, no QR token, no session)
+    const loginHtml = await (await fetch(`${base}/host`)).text();
+    assert.match(loginHtml, /id="unlock-form"/);
+    assert.doesNotMatch(loginHtml, /id="yt-player"/);
+    assert.equal((await fetch(`${base}/api/host/session`)).status, 403);
+    assert.equal((await fetch(`${base}/api/qr.svg`)).status, 403);
+    assert.equal((await fetch(`${base}/api/host/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin: '0000' }),
+    })).status, 403);
+
+    // Unlock host screen with HOST_PIN (cookie + token)
+    const unlockRes = await fetch(`${base}/api/host/unlock`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-forwarded-proto': 'https',
+        'x-forwarded-host': 'party-dj.example.com',
+      },
+      body: JSON.stringify({ pin }),
+    });
+    assert.equal(unlockRes.status, 200);
+    const setCookie = unlockRes.headers.get('set-cookie') || '';
+    assert.match(setCookie, /party_dj_host=/);
+    assert.match(setCookie, /HttpOnly/i);
+    const hostCookie = setCookie.split(';')[0];
+    const sess = await unlockRes.json();
+    assert.equal(sess.joinUrl.startsWith('https://party-dj.example.com/join?t='), true);
+
+    // Unlocked /host serves the one-column Music Phone screen
+    const hostHtml = await (await fetch(`${base}/host`, { headers: { Cookie: hostCookie } })).text();
+    assert.match(hostHtml, /id="yt-player"/);
+    assert.match(hostHtml, /id="awake-note"/);
+    assert.match(hostHtml, /id="qr-public-url"/);
+
+    // Logout clears cookie and locks /host again
+    const logoutRes = await fetch(`${base}/api/host/logout`, { method: 'POST', headers: { Cookie: hostCookie } });
+    assert.equal(logoutRes.status, 200);
+    assert.match(logoutRes.headers.get('set-cookie') || '', /Max-Age=0/);
+
     const hHost = { 'Content-Type': 'application/json', 'x-host-token': sess.hostToken };
     const hPin = { ...hHost, 'x-host-pin': pin };
 
@@ -368,7 +408,11 @@ test('Main flow checklist: 3 songs from 2 phones in order, single advance, empty
   try {
     const { port } = await app.start(0);
     const base = `http://127.0.0.1:${port}`;
-    const sess = await (await fetch(`${base}/api/host/session`)).json();
+    const sess = await (await fetch(`${base}/api/host/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ pin }),
+    })).json();
     const hHost = { 'Content-Type': 'application/json', 'x-host-token': sess.hostToken };
 
     // 1. Start Party once on laptop (queue empty)
@@ -411,8 +455,8 @@ test('Main flow checklist: 3 songs from 2 phones in order, single advance, empty
     assert.equal(r3.position, 2);
     assert.deepEqual(r3.state.queue.map((t) => t.videoId), ['ELECMAIN001', 'DRMSMAIN001']);
 
-    // Simulate laptop browser refresh (new session + GET /api/state while server keeps running)
-    const refreshSess = await (await fetch(`${base}/api/host/session`)).json();
+    // Simulate laptop/music-phone refresh (GET /api/host/session with existing token while server keeps running)
+    const refreshSess = await (await fetch(`${base}/api/host/session`, { headers: hHost })).json();
     const refreshedState = await (await fetch(`${base}/api/state`, {
       headers: { 'x-host-token': refreshSess.hostToken },
     })).json();

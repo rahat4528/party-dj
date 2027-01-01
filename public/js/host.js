@@ -13,11 +13,9 @@
 
   const els = {
     partyTitle: document.getElementById('party-title'),
+    awakeNote: document.getElementById('awake-note'),
     btnStartBar: document.getElementById('btn-start-bar'),
-    btnStartOverlay: document.getElementById('btn-start-overlay'),
     btnHostMenu: document.getElementById('btn-host-menu'),
-    overlayStart: document.getElementById('overlay-start'),
-    overlayIdle: document.getElementById('overlay-idle'),
     overlayStandby: document.getElementById('overlay-standby'),
     btnClaimPlayer: document.getElementById('btn-claim-player'),
     stageNotice: document.getElementById('stage-notice'),
@@ -27,6 +25,7 @@
     nowProgress: document.getElementById('now-progress'),
     btnQrExpand: document.getElementById('btn-qr-expand'),
     qrImg: document.getElementById('qr-img'),
+    qrPublicUrl: document.getElementById('qr-public-url'),
     qrCountdown: document.getElementById('qr-countdown'),
     upNextList: document.getElementById('up-next-list'),
     upNextEmpty: document.getElementById('up-next-empty'),
@@ -47,6 +46,7 @@
     settingMaxDur: document.getElementById('setting-max-dur'),
     settingPerGuest: document.getElementById('setting-per-guest'),
     btnSaveSettings: document.getElementById('btn-save-settings'),
+    btnLockHost: document.getElementById('btn-lock-host'),
     btnResetParty: document.getElementById('btn-reset-party'),
     qrDialog: document.getElementById('qr-dialog'),
     qrModalImg: document.getElementById('qr-modal-img'),
@@ -104,6 +104,45 @@
 
   let lastSearchResults = [];
   let busyAddVideoId = null;
+  let wakeLock = null;
+  let wasPlayingBeforeHide = false;
+
+  async function requestWakeLock() {
+    if (!('wakeLock' in navigator) || document.visibilityState !== 'visible') return;
+    if (wakeLock && !wakeLock.released) return;
+    try {
+      wakeLock = await navigator.wakeLock.request('screen');
+      if (els.awakeNote) els.awakeNote.hidden = false;
+      wakeLock.addEventListener('release', () => {
+        if (els.awakeNote) els.awakeNote.hidden = true;
+      });
+    } catch {
+      if (els.awakeNote) els.awakeNote.hidden = true;
+    }
+  }
+
+  function showTapToPlayNotice(label = 'Tap to play', text = 'Tap to play the music.') {
+    showNotice(text, {
+      actionLabel: label,
+      onAction: () => {
+        requestWakeLock();
+        try {
+          if (ytReady && ytPlayer && appState?.nowPlaying?.videoId) {
+            const targetId = appState.nowPlaying.videoId;
+            if (loadedVideoId !== targetId) {
+              loadedVideoId = targetId;
+              ytPlayer.loadVideoById(targetId);
+            } else {
+              ytPlayer.playVideo();
+            }
+          }
+          hideNotice();
+        } catch {
+          // ignore
+        }
+      },
+    });
+  }
 
   async function hostFetch(url, options = {}) {
     const headers = { ...(options.headers || {}) };
@@ -216,7 +255,9 @@
   function applyQrPayload(payload) {
     if (!payload || !payload.joinUrl) return;
     qrRotateAt = Number(payload.qrRotateAt) || 0;
-    els.qrModalUrl.textContent = payload.joinDisplayUrl || payload.joinUrl.split('?')[0];
+    const displayUrl = payload.joinDisplayUrl || payload.joinUrl.split('?')[0];
+    els.qrModalUrl.textContent = displayUrl;
+    if (els.qrPublicUrl) els.qrPublicUrl.textContent = displayUrl;
     if (payload.joinUrl !== lastQrUrl) {
       lastQrUrl = payload.joinUrl;
       const src = `/api/qr.svg?hostKey=${encodeURIComponent(hostToken || '')}&v=${Date.now()}`;
@@ -316,16 +357,8 @@
     }
   }
 
-  function updateOverlays(state) {
-    if (!isActivePlayer) {
-      els.overlayStandby.hidden = false;
-      els.overlayStart.hidden = true;
-      els.overlayIdle.hidden = true;
-      return;
-    }
-    els.overlayStandby.hidden = true;
-    els.overlayStart.hidden = Boolean(state.partyStarted);
-    els.overlayIdle.hidden = !state.partyStarted || Boolean(state.nowPlaying);
+  function updateOverlays() {
+    els.overlayStandby.hidden = isActivePlayer;
   }
 
   function renderState(state) {
@@ -349,12 +382,18 @@
 
     updateOverlays(state);
 
+    if (state.partyStarted && isActivePlayer) {
+      requestWakeLock();
+    }
+
     if (state.nowPlaying) {
       els.nowTitle.textContent = state.nowPlaying.title;
       els.btnPlayPause.disabled = !state.partyStarted || !isActivePlayer;
       els.btnSkip.disabled = !state.partyStarted;
     } else {
-      els.nowTitle.textContent = 'Nothing playing yet';
+      els.nowTitle.textContent = state.partyStarted
+        ? 'Waiting for the next song'
+        : 'Nothing playing yet';
       els.nowProgress.style.width = '0%';
       els.btnPlayPause.disabled = true;
       els.btnSkip.disabled = true;
@@ -414,17 +453,7 @@
         onStateChange: handlePlayerStateChange,
         onError: handlePlayerError,
         onAutoplayBlocked: () => {
-          showNotice('Tap to start playing.', {
-            actionLabel: 'Tap to play',
-            onAction: () => {
-              try {
-                ytPlayer.playVideo();
-                hideNotice();
-              } catch {
-                // ignore
-              }
-            },
-          });
+          showTapToPlayNotice('Tap to play', 'Playback was paused by your phone.');
         },
       },
     });
@@ -465,17 +494,7 @@
         if (!ytPlayer || !isActivePlayer || loadedVideoId !== targetVideoId) return;
         const st = ytPlayer.getPlayerState();
         if (st === -1 || st === 5) {
-          showNotice('Tap to start playing.', {
-            actionLabel: 'Tap to play',
-            onAction: () => {
-              try {
-                ytPlayer.playVideo();
-                hideNotice();
-              } catch {
-                // ignore
-              }
-            },
-          });
+          showTapToPlayNotice('Tap to play', 'Playback was paused by your phone.');
         }
       }, 3200);
     }
@@ -568,6 +587,7 @@
   }
 
   async function startParty() {
+    requestWakeLock();
     try {
       const data = await hostFetch('/api/host/start', { method: 'POST' });
       if (data && data.state) {
@@ -608,7 +628,6 @@
   }
 
   els.btnStartBar.addEventListener('click', startParty);
-  els.btnStartOverlay.addEventListener('click', startParty);
   els.btnQrExpand.addEventListener('click', () => els.qrDialog.showModal());
   els.btnClaimPlayer.addEventListener('click', () => {
     if (socket && socket.connected) socket.emit('host:claim-player');
@@ -682,6 +701,15 @@
     runWithPin('clear all waiting songs', async (pin) => {
       await hostFetch('/api/host/clear', { method: 'POST', headers: { 'x-host-pin': pin } });
     });
+  });
+
+  els.btnLockHost.addEventListener('click', async () => {
+    try {
+      await fetch('/api/host/logout', { method: 'POST' });
+    } catch {
+      // ignore
+    }
+    window.location.replace('/host');
   });
 
   els.btnResetParty.addEventListener('click', () => {
@@ -786,6 +814,55 @@
     }
   });
 
+  async function recoverAfterBackground() {
+    if (socket && !socket.connected) {
+      showNotice('Reconnecting...');
+      socket.connect();
+    }
+    try {
+      const fresh = await hostFetch('/api/state');
+      renderState(fresh);
+    } catch (err) {
+      if (err && err.status === 403) {
+        window.location.replace('/host');
+        return;
+      }
+      showNotice('Reconnecting...');
+    }
+    if (appState?.partyStarted && isActivePlayer) {
+      requestWakeLock();
+      if (appState.nowPlaying && ytReady && ytPlayer && typeof ytPlayer.getPlayerState === 'function') {
+        setTimeout(() => {
+          if (!ytPlayer || !isActivePlayer || !appState?.nowPlaying) return;
+          const st = ytPlayer.getPlayerState();
+          if (st !== 1 && (wasPlayingBeforeHide || st === 2 || st === -1 || st === 5)) {
+            showTapToPlayNotice('Tap to play', 'Welcome back — tap once to continue.');
+          }
+          wasPlayingBeforeHide = false;
+        }, 600);
+      }
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') {
+      if (ytReady && ytPlayer && typeof ytPlayer.getPlayerState === 'function') {
+        const st = ytPlayer.getPlayerState();
+        wasPlayingBeforeHide = st === 1 || st === 3;
+      }
+    } else if (document.visibilityState === 'visible') {
+      recoverAfterBackground();
+    }
+  });
+
+  window.addEventListener('pageshow', (event) => {
+    if (event.persisted) recoverAfterBackground();
+  });
+
+  window.addEventListener('online', () => {
+    recoverAfterBackground();
+  });
+
   async function init() {
     try {
       const params = new URLSearchParams(window.location.search);
@@ -793,22 +870,35 @@
       const sessionRes = await fetch(
         hostKeyParam ? `/api/host/session?hostKey=${encodeURIComponent(hostKeyParam)}` : '/api/host/session'
       );
+      if (sessionRes.status === 403) {
+        window.location.replace('/host');
+        return;
+      }
       const session = await sessionRes.json();
       if (!sessionRes.ok || !session.ok) {
-        throw new Error('Open this page on the host laptop.');
+        throw new Error('Enter the host PIN to open this screen.');
       }
       hostToken = session.hostToken;
       loadYouTubeApi();
       renderState(await hostFetch('/api/state'));
 
-      socket = window.io({ auth: { role: 'host', hostToken } });
+      socket = window.io({
+        auth: { role: 'host', hostToken },
+        reconnection: true,
+        reconnectionDelay: 800,
+        reconnectionDelayMax: 4000,
+      });
       socket.on('host:role', ({ active }) => {
         isActivePlayer = Boolean(active);
         if (appState) renderState(appState);
       });
       socket.on('host:qr', applyQrPayload);
       socket.on('state:update', renderState);
+      socket.on('disconnect', () => {
+        showNotice('Reconnecting...');
+      });
       socket.on('connect', async () => {
+        if (els.stageNoticeText.textContent === 'Reconnecting...') hideNotice();
         try {
           renderState(await hostFetch('/api/state'));
         } catch {
