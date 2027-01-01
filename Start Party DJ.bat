@@ -13,6 +13,16 @@ if errorlevel 1 (
   exit /b 1
 )
 
+for /f "tokens=1 delims=." %%M in ('node -p "process.versions.node.split('.')[0]"') do set "NODE_MAJOR=%%M"
+if %NODE_MAJOR% LSS 22 (
+  echo.
+  echo Node.js %NODE_MAJOR% is too old. Party DJ needs Node.js 22 or newer.
+  echo Download the latest LTS version from https://nodejs.org/
+  echo.
+  pause
+  exit /b 1
+)
+
 if not exist "node_modules\express\" goto :install_deps
 if not exist "node_modules\helmet\" goto :install_deps
 goto :check_env

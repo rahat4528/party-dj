@@ -228,7 +228,7 @@ test('YouTubeService sends required v3 params, caches repeat searches, and class
   });
 });
 
-test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, concurrency, PIN gate, and audio only on /host', async () => {
+test('One shared QR code: same after refresh/restart, 30s gap, max 5 waiting, concurrency, PIN gate, and audio only on /host', async () => {
   const paths = makeTempPaths('sharedqr');
   const pin = '9876';
   const app1 = createPartyDjServer({
@@ -633,7 +633,8 @@ test('Security hardening: X-Forwarded-For cannot bypass PIN lockout, X-Forwarded
 
       const hHost = { 'Content-Type': 'application/json', 'x-host-token': unlockB.hostToken };
       await fetch(`${baseB}/api/host/start`, { method: 'POST', headers: hHost });
-      const qRes = await (await fetch(`${baseB}/api/queue`, {
+      // Guest cannot call POST /api/queue (host-only now — blocks direct duration/live bypass!)
+      const guestQueueRes = await fetch(`${baseB}/api/queue`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -643,9 +644,46 @@ test('Security hardening: X-Forwarded-For cannot bypass PIN lockout, X-Forwarded
             { videoId: 'NOT-REAL!!', title: 'Attacker Title', durationSec: 9999, thumbnail: 'https://evil.example/x.gif' },
           ],
         }),
+      });
+      assert.equal(guestQueueRes.status, 403);
+
+      // Even host POST /api/queue ignores client-supplied fake backups
+      const qRes = await (await fetch(`${baseB}/api/queue`, {
+        method: 'POST',
+        headers: hHost,
+        body: JSON.stringify({
+          videoId: 'SEPTMAIN001',
+          backups: [
+            { videoId: 'NOT-REAL!!', title: 'Attacker Title', durationSec: 9999, thumbnail: 'https://evil.example/x.gif' },
+          ],
+        }),
       })).json();
       assert.equal(qRes.ok, true);
       assert.equal(qRes.track.backups.length, 0);
+
+      // Cooldown pre-check runs BEFORE youtube.search() (0 API calls when blocked!)
+      let searchCalls = 0;
+      const origSearch = appB.youtube.search.bind(appB.youtube);
+      appB.youtube.search = async (...args) => { searchCalls += 1; return origSearch(...args); };
+      await fetch(`${baseB}/api/request`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'dreams', guestId: 'phone_quota_test' }),
+      });
+      assert.equal(searchCalls, 1);
+      await new Promise((r) => setTimeout(r, 380));
+      const blockedCd = await fetch(`${baseB}/api/request`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ query: 'lovely', guestId: 'phone_quota_test' }),
+      });
+      assert.equal(blockedCd.status, 429);
+      assert.equal(searchCalls, 1);
+
+      // getVerifiedVideo fails closed when YouTube Data API key is missing (no durationSec:0 bypass)
+      const ytNoKey = new YouTubeService({
+        apiKey: '',
+        fetchImpl: async () => ({ ok: true, status: 200, json: async () => ({ title: 'Fake Live', author_name: 'Bad' }) }),
+      });
+      assert.equal(await ytNoKey.getVerifiedVideo('jfKfPfyJRdk'), null);
 
       // Starting another server on the same busy port rejects cleanly with EADDRINUSE
       const appBusy = createPartyDjServer({ port: portB, hostPin: pin, statePersistPath: null });

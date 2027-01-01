@@ -13,7 +13,7 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 3. In Render's **Environment Variables** dashboard (never in GitHub!), fill in:
    - `YOUTUBE_API_KEY` — your own YouTube Data API v3 key (required for song search)
    - `HOST_PIN` — your own numeric PIN (required to start the server, open `/host`, and use Skip/Remove/Clear/Reset)
-   - `PUBLIC_URL` — optional (Render sets `RENDER_EXTERNAL_URL` automatically; set `PUBLIC_URL` to your `https://your-app.onrender.com` if you use a custom domain)
+   - `PUBLIC_URL` — recommended: set to your `https://your-app.onrender.com` URL (Render also sets `RENDER_EXTERNAL_URL` automatically; setting `PUBLIC_URL` guarantees forwarded headers are never consulted)
 4. Click **Deploy**, wait for it to go **Live**, and open `https://your-app.onrender.com/host` on your **music phone** (connected to a speaker).
 5. Enter `HOST_PIN`, tap **Start Party** once, and let guests scan the QR code from **Wi-Fi or mobile data**.
 
@@ -26,10 +26,10 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 
 1. Install **Node.js (LTS)** from [https://nodejs.org/](https://nodejs.org/).
 2. Download or clone this repository.
-3. Double-click **`Start Party DJ.bat`** — it installs dependencies, creates `.env` if needed, starts the server, and opens **`http://localhost:3000/host`**.
+3. Double-click **`Start Party DJ.bat`** — on first run it creates `.env` and opens Notepad so you can enter `HOST_PIN` and `YOUTUBE_API_KEY`; save and double-click it again to start the server and open **`http://localhost:3000/host`**.
 4. Click **Start Party** once on your laptop, then let friends on the same Wi-Fi scan the QR code.
 
-*(Using macOS or Linux? Run `npm install`, copy `.env.example` to `.env`, then run `npm start` and open `http://localhost:3000/host`.)*
+*(Using macOS or Linux? Run `npm install`, copy `.env.example` to `.env`, fill in `HOST_PIN` and `YOUTUBE_API_KEY`, then run `npm start` and open `http://localhost:3000/host`.)*
 
 ## What the app does
 

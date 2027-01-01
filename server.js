@@ -489,6 +489,34 @@ function createPartyDjServer(options = {}) {
     return true;
   }
 
+  // Anti-abuse burst guard per IP for guest /api/request (allows several friends on one Wi-Fi
+  // to send together while stopping a single script rotating guestId from burning API quota)
+  const ipSearchWindowMap = new Map();
+  const IP_BURST_WINDOW_MS = 30_000;
+  const IP_BURST_MAX = 8;
+  function checkIpBurst(ip) {
+    const now = Date.now();
+    if (ipSearchWindowMap.size > 500) {
+      for (const [k, list] of ipSearchWindowMap.entries()) {
+        const fresh = list.filter((ts) => now - ts < IP_BURST_WINDOW_MS);
+        if (fresh.length === 0) ipSearchWindowMap.delete(k);
+        else ipSearchWindowMap.set(k, fresh);
+      }
+    }
+    const recent = (ipSearchWindowMap.get(ip) || []).filter((ts) => now - ts < IP_BURST_WINDOW_MS);
+    if (recent.length >= IP_BURST_MAX) {
+      const waitSec = Math.max(1, Math.ceil((IP_BURST_WINDOW_MS - (now - recent[0])) / 1000));
+      return { ok: false, error: `Too many requests from this network. Please wait ${waitSec}s.` };
+    }
+    return { ok: true };
+  }
+  function recordIpSearch(ip) {
+    const now = Date.now();
+    const recent = (ipSearchWindowMap.get(ip) || []).filter((ts) => now - ts < IP_BURST_WINDOW_MS);
+    recent.push(now);
+    ipSearchWindowMap.set(ip, recent);
+  }
+
   app.get('/api/search', requireHost, async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
     const v = validateRawQuery(rawQ);
@@ -539,11 +567,25 @@ function createPartyDjServer(options = {}) {
     if (!v.ok) {
       return res.status(400).json({ ok: false, code: 'bad_query', error: v.error });
     }
-    if (!allowSearch(validGuestId)) {
+    const clientIp = isHost ? null : getClientIp(req);
+
+    // Pre-check cooldown, per-phone limit, per-IP waiting ceiling, AND per-IP burst cap
+    // BEFORE calling the YouTube Data API so blocked requests never burn search quota.
+    if (!isHost) {
+      const preLimit = store.checkRequestLimits({ guestId: validGuestId, clientIp, bypassLimits: false });
+      if (!preLimit.ok) {
+        return res.status(preLimit.status || 429).json(preLimit);
+      }
+      const burst = checkIpBurst(clientIp);
+      if (!burst.ok) {
+        return res.status(429).json({ ok: false, code: 'ip_cooldown', error: burst.error });
+      }
+    }
+    if (!allowSearch(isHost ? 'host' : `${clientIp}:${validGuestId}`)) {
       return res.status(429).json({ ok: false, error: 'Please wait a moment before searching again.' });
     }
-    if (!isHost && store.state.settings.queuePaused) {
-      return res.status(423).json({ ok: false, code: 'queue_paused', error: 'The host has paused new song requests.' });
+    if (!isHost && clientIp) {
+      recordIpSearch(clientIp);
     }
 
     try {
@@ -598,7 +640,7 @@ function createPartyDjServer(options = {}) {
       // Synchronous FIFO enqueue (atomic in one event-loop turn)
       const result = store.addTrack(chosen, {
         guestId: validGuestId,
-        clientIp: isHost ? null : getClientIp(req),
+        clientIp,
         backups: backupPool,
         bypassLimits: isHost,
       });
@@ -638,17 +680,14 @@ function createPartyDjServer(options = {}) {
     }
   });
 
-  app.post('/api/queue', async (req, res) => {
-    const { videoId, guestId, backups, requestId } = req.body || {};
+  app.post('/api/queue', requireHost, async (req, res) => {
+    const { videoId, requestId } = req.body || {};
     if (!isValidVideoId(videoId)) {
       return res.status(400).json({ ok: false, error: 'Invalid YouTube video ID.' });
     }
 
-    const isHost = isAuthorizedHostRequest(req);
-    const validGuestId = isHost ? 'host' : isValidGuestId(guestId) ? guestId : null;
-    if (!validGuestId) {
-      return res.status(400).json({ ok: false, error: 'Missing phone session. Reload the page and try again.' });
-    }
+    const isHost = true;
+    const validGuestId = 'host';
 
     const replayed = getIdempotentReply(validGuestId, requestId);
     if (replayed) {
@@ -665,16 +704,16 @@ function createPartyDjServer(options = {}) {
         return res.status(422).json({
           ok: false,
           code: 'unplayable',
-          error: 'This video is unavailable or cannot be embedded.',
+          error: 'Could not verify this video right now (check YOUTUBE_API_KEY and embed settings).',
         });
       }
 
       // Never trust client-supplied backup tracks — backups are derived only server-side in /api/request
       const result = store.addTrack(video, {
         guestId: validGuestId,
-        clientIp: isHost ? null : getClientIp(req),
+        clientIp: null,
         backups: [],
-        bypassLimits: isHost,
+        bypassLimits: true,
       });
 
       if (!result.ok) {
@@ -942,6 +981,9 @@ if (require.main === module) {
     console.log(`  YouTube search mode: ${instance.youtube.getSearchMode()}`);
     if (!instance.youtube.apiKey) {
       console.warn('  WARNING: YOUTUBE_API_KEY is blank. Add your YouTube Data API v3 key in .env to enable song search.');
+    }
+    if (/^(1234|123456|0000|000000|(\d)\2+)$/.test(instance.HOST_PIN)) {
+      console.warn('  WARNING: HOST_PIN looks easy to guess. Choose a less common PIN in .env before a real party.');
     }
     if (lanInterfaces.length > 1) {
       console.log('  Detected LAN IPs   :', lanInterfaces.map((i) => `${i.name}=${i.ip}`).join(', '));
