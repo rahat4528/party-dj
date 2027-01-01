@@ -1,0 +1,22 @@
+# Dependencies
+node_modules/
+
+# Secrets & local configuration
+.env
+.env.local
+
+# Persisted runtime queue data
+data/*.json
+data/*.tmp
+
+# Logs
+*.log
+npm-debug.log*
+
+# OS & editor files
+.DS_Store
+Thumbs.db
+.vscode/
+
+# Local design session files
+.impeccable/
