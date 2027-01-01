@@ -2,6 +2,17 @@
 
 Friends scan a QR code on your laptop, type a song name on their phone, and it plays automatically on your laptop speakers. No app, login, nicknames, or voting.
 
+**Free & open source** under the [MIT License](LICENSE).
+
+## Quick start (Windows)
+
+1. Install **Node.js (LTS)** from [https://nodejs.org/](https://nodejs.org/).
+2. Download or clone this repository.
+3. Double-click **`Start Party DJ.bat`** — it installs dependencies, creates `.env` if needed, starts the server, and opens **`http://localhost:3000/host`**.
+4. Click **Start Party** once on your laptop, then let friends on the same Wi-Fi scan the QR code.
+
+*(Using macOS or Linux? Run `npm install`, copy `.env.example` to `.env`, then run `npm start` and open `http://localhost:3000/host`.)*
+
 ## What the app does
 
 1. **Laptop host screen (`/host`)** shows a large YouTube video player, the current song title, the next 5 songs, and a QR code that rotates every **60 seconds**.
@@ -46,7 +57,9 @@ npm -v
      ```bash
      cp .env.example .env
      ```
-4. *(Optional but recommended)* Get a **YouTube Data API v3** key:
+4. *(Recommended)* Get your own **YouTube Data API v3** key:
+   - Each user needs their own YouTube API key — do not share or publish yours.
+   - Using this app with YouTube means you must follow the [YouTube Terms of Service](https://www.youtube.com/t/terms) and the [YouTube API Services Terms of Service](https://developers.google.com/youtube/terms/api-services-terms-of-service).
    1. Open [Google Cloud Console](https://console.cloud.google.com/) and sign in.
    2. Create a new project (for example, `Party DJ`).
    3. Go to **APIs & Services → Library**, search for **YouTube Data API v3**, and click **Enable**.
@@ -125,3 +138,12 @@ party-dj/
 | **Port 3000 is already in use** | Close any older Party DJ window, or set `PORT=3001` in `.env` and restart. |
 | **Guest sees "Scan the new QR code to add another"** | Each QR code allows one song per phone. Wait for the countdown on `/host` to refresh the QR code, then scan the new one. |
 | **Forgot `HOST_PIN`** | Open your local `.env` file on the laptop to view or change `HOST_PIN`, then restart the server. |
+
+## Important notes & YouTube terms
+
+- Each person who runs Party DJ must create and use their **own** YouTube Data API v3 key in their own `.env` file.
+- Party DJ plays videos using the official YouTube IFrame Player API and does **not** download or rip audio/video. Anyone running it must follow the [YouTube Terms of Service](https://www.youtube.com/t/terms) and [YouTube API Services Terms of Service](https://developers.google.com/youtube/terms/api-services-terms-of-service).
+
+## License
+
+This project is free and open source under the [MIT License](LICENSE). Anyone can use, copy, modify, and share it as long as the copyright and license notice remain included.

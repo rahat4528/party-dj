@@ -46,14 +46,14 @@ A zero-account, zero-build-step, local-Wi-Fi party jukebox that combines an inst
 
 ## Brand Commitments
 
-- Working product name: **BBQ Juke** (inferred from workspace folder `BBq 02`; easy to rename in one config/constant if the user prefers another name).
+- Working product name: **BBQ Juke** (initial draft name; app is now titled **Party DJ**).
 - Tone: Warm, clear, energetic yet effortless to scan in a dim room — plain labels, no jargon.
 
 ## Evidence on Hand
 
 - User-provided 5-step architecture flowchart (uploaded image in conversation).
-- Empty workspace initialized at `c:\porject 03\BBq 02` with Node.js v24.19.0 and npm 11.17.0.
-- Detected local network interfaces on host machine: Wi-Fi `192.168.0.103`, Ethernet (VirtualBox Host-Only likely) `192.168.56.1`.
+- Local development verified with Node.js v24 and npm 11.
+- Example LAN/virtual adapters filtered by `lib/network.js`: Wi-Fi/LAN IPv4 addresses are ranked ahead of virtual adapters (such as VirtualBox `192.168.56.x` or WSL `172.x`).
 - No existing brand assets, custom fonts, or YouTube API key configured yet (app must work out of the box without a key).
 
 ## Product Principles

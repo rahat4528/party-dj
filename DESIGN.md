@@ -4,7 +4,7 @@ Visual identity: **Festival Setlist & Wristband** (Operate mode, code-led).
 
 ## Color Roles
 
-Defined in [tokens.css](file:///c:/porject%2003/BBq%2002/public/css/tokens.css):
+Defined in [tokens.css](public/css/tokens.css):
 
 - **Stage Cloth (Host Shell & Mobile Header)**
   - `--stage-deep`: `#101531` — outer canvas and video surround
@@ -44,5 +44,5 @@ Defined in [tokens.css](file:///c:/porject%2003/BBq%2002/public/css/tokens.css):
 ## Assets
 
 - QR codes are generated dynamically server-side as crisp inline SVG via `qrcode` (`/api/qr.svg`).
-- UI icons are uniform inline SVG strokes (`viewBox="0 0 24 24"`, `stroke-width="2.2"`, round caps/joins) created by [common.js](file:///c:/porject%2003/BBq%2002/public/js/common.js).
+- UI icons are uniform inline SVG strokes (`viewBox="0 0 24 24"`, `stroke-width="2.2"`, round caps/joins) created by [common.js](public/js/common.js).
 - Track thumbnails come directly from YouTube (`i.ytimg.com`). No custom raster artwork ships in this repo.
