@@ -41,7 +41,7 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 6. **Fair-play rules:**
    - One shared QR code for the whole party (guests can add more songs without rescanning)
    - **30-second gap** between requests per phone (failed requests do not start the timer)
-   - **Maximum 3 waiting songs** per phone *(note: because guests don't log in, per-phone limits are friendly fair-play friction rules backed by a per-network anti-flood limit, not unbreakable security)*
+   - **Maximum 5 waiting songs** per phone — after hitting 5, wait until one plays or is skipped before adding another *(note: because guests don't log in, per-phone limits are friendly fair-play friction rules backed by a per-network anti-flood limit, not unbreakable security)*
    - Duplicate songs show `"Already in the queue"`
    - Only the host, using `HOST_PIN`, can open `/host`, skip, remove, clear the queue, or reset the party
 

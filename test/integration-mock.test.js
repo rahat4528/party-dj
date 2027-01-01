@@ -29,6 +29,15 @@ const MOCK_CATALOG = {
   superstition: [
     { videoId: 'SUPRMAIN001', title: 'Stevie Wonder - Superstition', author: 'Stevie Wonder', durationSec: 245, isLive: false, embeddable: true },
   ],
+  stayin: [
+    { videoId: 'STAYMAIN001', title: 'Bee Gees - Stayin Alive', author: 'Bee Gees', durationSec: 240, isLive: false, embeddable: true },
+  ],
+  disco: [
+    { videoId: 'DISCMAIN001', title: 'Chic - Le Freak', author: 'Chic', durationSec: 230, isLive: false, embeddable: true },
+  ],
+  groove: [
+    { videoId: 'GRVVMAIN001', title: 'Earth, Wind & Fire - Lets Groove', author: 'EWF', durationSec: 235, isLive: false, embeddable: true },
+  ],
   livefirst: [
     { videoId: 'LIVECLIP001', title: 'September 24/7 Live Radio', author: 'Radio', durationSec: 0, isLive: true, embeddable: true },
     { videoId: 'SEPTMAIN001', title: 'Earth, Wind & Fire - September', author: 'EWF', durationSec: 215, isLive: false, embeddable: true },
@@ -424,7 +433,7 @@ test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, co
   }
 });
 
-test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th waiting song blocked', async () => {
+test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 6th waiting song blocked until one plays', async () => {
   const paths = makeTempPaths('mainflow');
   const pin = '4321';
   const app = createPartyDjServer({
@@ -452,7 +461,7 @@ test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th 
     })).json();
     assert.equal(r1.startedImmediately, true);
 
-    // Phone A queues 3 waiting songs (simulating 30s elapsed between each), 4th blocked!
+    // Phone A queues 5 waiting songs (simulating 30s elapsed between each), 6th blocked!
     const q1 = await (await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: 'electric', guestId: 'phone_main_a' }),
@@ -477,16 +486,33 @@ test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th 
 
     await new Promise((r) => setTimeout(r, 380));
     app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
-    const q4Res = await fetch(`${base}/api/request`, {
+    const q4 = await (await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'stayin', guestId: 'phone_main_a' }),
+    })).json();
+    assert.equal(q4.position, 4);
+
+    await new Promise((r) => setTimeout(r, 380));
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const q5 = await (await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'disco', guestId: 'phone_main_a' }),
+    })).json();
+    assert.equal(q5.position, 5);
+
+    await new Promise((r) => setTimeout(r, 380));
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const q6Res = await fetch(`${base}/api/request`, {
       method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ query: 'superstition', guestId: 'phone_main_a' }),
     });
-    assert.equal(q4Res.status, 429);
-    const q4 = await q4Res.json();
-    assert.equal(q4.code, 'guest_limit');
-    assert.match(q4.error, /3 songs waiting/i);
+    assert.equal(q6Res.status, 429);
+    const q6 = await q6Res.json();
+    assert.equal(q6.code, 'guest_limit');
+    assert.match(q6.error, /5 songs waiting/i);
+    assert.match(q6.error, /plays or is skipped/i);
 
-    // Duplicate ENDED advances only once
+    // Duplicate ENDED advances only once (moves electric into nowPlaying, freeing a slot for Phone A!)
     const end1 = await Promise.all([
       fetch(`${base}/api/host/next`, {
         method: 'POST', headers: hHost,
@@ -499,6 +525,15 @@ test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th 
     ]);
     assert.equal(end1.filter((x) => x.changed).length, 1);
     assert.equal(end1.find((x) => x.changed).nowPlaying.videoId, 'ELECMAIN001');
+
+    // Phone A can now add 1 more song because one of their songs moved to playing!
+    await new Promise((r) => setTimeout(r, 380));
+    app.store.guestLastRequestAt.set('phone_main_a', Date.now() - 31_000);
+    const qSlotFreed = await fetch(`${base}/api/request`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: 'groove', guestId: 'phone_main_a' }),
+    });
+    assert.equal(qSlotFreed.status, 201);
 
     // Failed video tries backup then advances
     const failA = await (await fetch(`${base}/api/host/next`, {
@@ -513,20 +548,19 @@ test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th 
     assert.equal(failB.nowPlaying.videoId, 'DRMSMAIN001');
 
     // Drain remaining queue to empty
-    await fetch(`${base}/api/host/next`, {
-      method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'played', videoId: 'DRMSMAIN001' }),
-    });
-    const drained = await (await fetch(`${base}/api/host/next`, {
-      method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'played', videoId: 'LVLYMAIN001' }),
-    })).json();
+    for (const vid of ['DRMSMAIN001', 'LVLYMAIN001', 'STAYMAIN001', 'DISCMAIN001', 'GRVVMAIN001']) {
+      await fetch(`${base}/api/host/next`, {
+        method: 'POST', headers: hHost,
+        body: JSON.stringify({ outcome: 'played', videoId: vid }),
+      });
+    }
+    const drained = await (await fetch(`${base}/api/state`)).json();
     assert.equal(drained.nowPlaying, null);
 
     // Stale duplicate ENDED when empty is safely ignored
     const stale = await (await fetch(`${base}/api/host/next`, {
       method: 'POST', headers: hHost,
-      body: JSON.stringify({ outcome: 'played', videoId: 'LVLYMAIN001' }),
+      body: JSON.stringify({ outcome: 'played', videoId: 'GRVVMAIN001' }),
     })).json();
     assert.equal(stale.changed, false);
 

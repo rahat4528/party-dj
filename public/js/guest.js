@@ -266,7 +266,9 @@
   function plainErrorMessage(data, status) {
     if (data?.code === 'already_queued' || data?.code === 'now_playing') return 'Already in the queue';
     if (data?.code === 'no_results') return "Couldn't find that song. Try adding the singer's name.";
-    if (data?.code === 'guest_limit') return 'You already have 3 songs waiting in the queue.';
+    if (data?.code === 'guest_limit') {
+      return data.error || 'You already have 5 songs waiting. Wait until one plays or is skipped before adding another.';
+    }
     if (data?.code === 'cooldown') return data.error || 'Please wait a moment before adding another song.';
     if (data?.code === 'queue_paused') return 'Song requests are paused right now.';
     if (data?.code === 'missing_api_key') {

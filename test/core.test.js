@@ -188,10 +188,10 @@ test('QueueStore tries backup results from the same search before advancing to t
   assert.equal(store.state.settings.queuePaused, true);
 });
 
-test('QueueStore defaults to 30s cooldown and max 3 waiting per phone', () => {
+test('QueueStore defaults to 30s cooldown and max 5 waiting per phone (frees slot after play/skip)', () => {
   const store = new QueueStore();
   assert.equal(store.state.settings.requestCooldownMs, 30_000);
-  assert.equal(store.state.settings.maxQueuePerGuest, 3);
+  assert.equal(store.state.settings.maxQueuePerGuest, 5);
 
   assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM1111111', title: 'One' }), { guestId: 'phone_spam_1' }).ok, true);
 
@@ -201,15 +201,22 @@ test('QueueStore defaults to 30s cooldown and max 3 waiting per phone', () => {
   assert.equal(tooSoon.code, 'cooldown');
   assert.match(tooSoon.error, /wait \d+s/i);
 
-  // After 30s elapses, Phone 1 can add up to 3 waiting songs; 4th is blocked
-  store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
-  assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM2222222', title: 'Two' }), { guestId: 'phone_spam_1' }).ok, true);
+  // After 30s elapses between each, Phone 1 can add up to 5 waiting songs; 6th is blocked
+  for (let i = 2; i <= 5; i += 1) {
+    store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
+    assert.equal(store.addTrack(makeVideo({ videoId: `SPAM${i}${i}${i}${i}${i}${i}${i}`, title: `Song ${i}` }), { guestId: 'phone_spam_1' }).ok, true);
+  }
 
   store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
-  assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM3333333', title: 'Three' }), { guestId: 'phone_spam_1' }).ok, true);
+  const sixth = store.addTrack(makeVideo({ videoId: 'SPAM6666666', title: 'Six' }), { guestId: 'phone_spam_1' });
+  assert.equal(sixth.ok, false);
+  assert.equal(sixth.code, 'guest_limit');
+  assert.match(sixth.error, /5 songs waiting/i);
+  assert.match(sixth.error, /plays or is skipped/i);
 
+  // Once one song moves to nowPlaying (or is skipped/played), Phone 1 can add another
+  store.advanceTrack({ outcome: 'played' });
   store.guestLastRequestAt.set('phone_spam_1', Date.now() - 31_000);
-  const fourth = store.addTrack(makeVideo({ videoId: 'SPAM4444444', title: 'Four' }), { guestId: 'phone_spam_1' });
-  assert.equal(fourth.ok, false);
-  assert.equal(fourth.code, 'guest_limit');
+  const afterSkip = store.addTrack(makeVideo({ videoId: 'SPAM6666666', title: 'Six' }), { guestId: 'phone_spam_1' });
+  assert.equal(afterSkip.ok, true);
 });

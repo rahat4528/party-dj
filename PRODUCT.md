@@ -26,7 +26,7 @@ Node.js 22+ + Express 5 + Socket.IO + vanilla HTML/CSS/JS (zero build step) + of
 
 - **One shared QR code** for the whole party (no rotating tokens or expiry).
 - **30-second gap** between accepted requests per phone (failed requests do not start the timer).
-- **Max 3 waiting songs** per phone (plus a per-IP anti-flood ceiling of 12 waiting songs so one script rotating IDs cannot flood the queue). Without accounts/logins, per-phone rules are best-effort friction limits.
+- **Max 5 waiting songs** per phone (wait until one plays or is skipped before adding another; plus a per-IP anti-flood ceiling of 15 waiting songs so one script rotating IDs cannot flood the queue). Without accounts/logins, per-phone rules are best-effort friction limits.
 - **Strict host authorization:** `HOST_PIN` (timing-safe compare + per-IP & global brute-force lockout) is required to open `/host`, skip, remove, clear, or reset. `/api/search` and `/api/qr.svg` require an unlocked host session.
 - **No client-supplied backups:** Backup tracks are derived strictly server-side from YouTube Data API v3 search results and re-validated before queuing.
 - **Explicit non-goals:** No voting, no nicknames, no user accounts, no audio/video ripping or downloading (official YouTube IFrame Player API only).

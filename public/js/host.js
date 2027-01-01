@@ -586,7 +586,7 @@
   function populateHostSettings() {
     if (!appState) return;
     els.settingMaxDur.value = String(appState.settings?.maxDurationSec ?? 480);
-    els.settingPerGuest.value = String(appState.settings?.maxQueuePerGuest ?? 3);
+    els.settingPerGuest.value = String(appState.settings?.maxQueuePerGuest ?? 5);
 
     const ifaces = appState.interfaces || [];
     els.settingNetworkSelect.textContent = '';
