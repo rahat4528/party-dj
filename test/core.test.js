@@ -220,3 +220,47 @@ test('QueueStore defaults to 30s cooldown and max 5 waiting per phone (frees slo
   const afterSkip = store.addTrack(makeVideo({ videoId: 'SPAM6666666', title: 'Six' }), { guestId: 'phone_spam_1' });
   assert.equal(afterSkip.ok, true);
 });
+
+test('QueueStore migrates v1 persisted defaults and drops unverified legacy duration-0 tracks', () => {
+  const tmpFile = path.join(os.tmpdir(), `party-dj-mig-${Date.now()}.json`);
+  try {
+    fs.writeFileSync(tmpFile, JSON.stringify({
+      partyCode: 'OLD123',
+      nowPlaying: makeVideo({ videoId: 'jfKfPfyJRdk', title: 'YouTube Track', durationSec: 0, verifiedSource: 'oembed' }),
+      queue: [
+        makeVideo({ videoId: 'LEGACY00001', title: 'Bad Legacy', durationSec: 0, verifiedSource: 'oembed' }),
+        makeVideo({ videoId: 'VALID000001', title: 'Good Track', durationSec: 215, verifiedSource: 'youtube-api' }),
+      ],
+      settings: {
+        partyName: 'My Party',
+        maxDurationSec: 480,
+        maxQueuePerGuest: 3,
+        maxQueuePerIp: 12,
+        requestCooldownMs: 0,
+      },
+    }), 'utf8');
+
+    const migrated = new QueueStore({ persistPath: tmpFile });
+    assert.equal(migrated.state.settings.settingsVersion, 2);
+    assert.equal(migrated.state.settings.maxQueuePerGuest, 5);
+    assert.equal(migrated.state.settings.maxQueuePerIp, 15);
+    assert.equal(migrated.state.settings.requestCooldownMs, 30_000);
+    assert.equal(migrated.state.settings.partyName, 'My Party');
+    assert.equal(migrated.state.nowPlaying, null);
+    assert.deepEqual(migrated.state.queue.map((t) => t.videoId), ['VALID000001']);
+
+    // Custom v1 settings are preserved (e.g. maxQueuePerGuest: 8)
+    fs.writeFileSync(tmpFile, JSON.stringify({
+      partyCode: 'CUS123',
+      queue: [],
+      settings: { maxQueuePerGuest: 8, maxQueuePerIp: 20, requestCooldownMs: 15_000 },
+    }), 'utf8');
+    const custom = new QueueStore({ persistPath: tmpFile });
+    assert.equal(custom.state.settings.settingsVersion, 2);
+    assert.equal(custom.state.settings.maxQueuePerGuest, 8);
+    assert.equal(custom.state.settings.maxQueuePerIp, 20);
+    assert.equal(custom.state.settings.requestCooldownMs, 15_000);
+  } finally {
+    if (fs.existsSync(tmpFile)) fs.unlinkSync(tmpFile);
+  }
+});

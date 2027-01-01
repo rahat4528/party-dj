@@ -24,7 +24,7 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 
 ## Quick start (Windows, local Wi-Fi)
 
-1. Install **Node.js (LTS)** from [https://nodejs.org/](https://nodejs.org/).
+1. Install **Node.js 22+ (LTS)** from [https://nodejs.org/](https://nodejs.org/).
 2. Download or clone this repository.
 3. Double-click **`Start Party DJ.bat`** — on first run it creates `.env` and opens Notepad so you can enter `HOST_PIN` and `YOUTUBE_API_KEY`; save and double-click it again to start the server and open **`http://localhost:3000/host`**.
 4. Click **Start Party** once on your laptop, then let friends on the same Wi-Fi scan the QR code.
