@@ -1,0 +1,226 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const os = require('node:os');
+const path = require('node:path');
+const fs = require('node:fs');
+
+const { QueueStore } = require('../lib/queueStore');
+const { TokenManager } = require('../lib/tokenManager');
+const {
+  extractYouTubeVideoId,
+  parseIsoDurationToSeconds,
+  formatDuration,
+  checkTrackEligibility,
+} = require('../lib/validators');
+const { scoreInterface } = require('../lib/network');
+
+function makeVideo(overrides = {}) {
+  return {
+    videoId: 'Gs069dndIYk',
+    title: 'September',
+    author: 'Earth, Wind & Fire',
+    durationSec: 216,
+    thumbnail: 'https://i.ytimg.com/vi/Gs069dndIYk/hqdefault.jpg',
+    isLive: false,
+    embeddable: true,
+    source: 'yt-search',
+    ...overrides,
+  };
+}
+
+test('extractYouTubeVideoId parses common URL forms and rejects queries', () => {
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=Gs069dndIYk'), 'Gs069dndIYk');
+  assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=42'), 'dQw4w9WgXcQ');
+  assert.equal(extractYouTubeVideoId('https://music.youtube.com/watch?v=fJ9rUzIMcZQ'), 'fJ9rUzIMcZQ');
+  assert.equal(extractYouTubeVideoId('https://www.youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
+  assert.equal(extractYouTubeVideoId('earth wind fire september'), null);
+});
+
+test('parseIsoDurationToSeconds and formatDuration handle edge cases', () => {
+  assert.equal(parseIsoDurationToSeconds('PT3M36S'), 216);
+  assert.equal(parseIsoDurationToSeconds('PT1H2M5S'), 3725);
+  assert.equal(parseIsoDurationToSeconds('INVALID'), 0);
+  assert.equal(formatDuration(216), '03:36');
+  assert.equal(formatDuration(3725), '1:02:05');
+});
+
+test('scoreInterface prefers Wi-Fi LAN over VirtualBox host-only', () => {
+  const wifiScore = scoreInterface('Wi-Fi', '192.168.0.103');
+  const vboxScore = scoreInterface('Ethernet', '192.168.56.1');
+  const wslScore = scoreInterface('vEthernet (WSL)', '172.24.16.1');
+  assert.ok(wifiScore > vboxScore);
+  assert.ok(wifiScore > wslScore);
+  assert.ok(vboxScore < 0);
+});
+
+test('checkTrackEligibility blocks live streams, long tracks, duplicates, and unembeddable clips', () => {
+  const settings = { maxDurationSec: 480, blockRecentCount: 3 };
+  const state = {
+    nowPlaying: { videoId: 'NOWPLAYING1' },
+    queue: [{ videoId: 'QUEUED12345' }],
+    history: [{ videoId: 'RECENT12345', outcome: 'played' }],
+    blockedVideoIds: ['BLOCKED1234'],
+  };
+
+  assert.equal(checkTrackEligibility(makeVideo({ isLive: true }), state, settings).status, 'live_stream');
+  assert.equal(checkTrackEligibility(makeVideo({ durationSec: 600 }), state, settings).status, 'too_long');
+  assert.equal(checkTrackEligibility(makeVideo({ durationSec: 10 }), state, settings).status, 'too_short');
+  assert.equal(checkTrackEligibility(makeVideo({ embeddable: false }), state, settings).status, 'unplayable');
+  assert.equal(checkTrackEligibility(makeVideo({ videoId: 'NOWPLAYING1' }), state, settings).status, 'now_playing');
+  assert.equal(checkTrackEligibility(makeVideo({ videoId: 'QUEUED12345' }), state, settings).status, 'already_queued');
+  assert.equal(checkTrackEligibility(makeVideo({ videoId: 'RECENT12345' }), state, settings).status, 'recently_played');
+  assert.equal(checkTrackEligibility(makeVideo({ videoId: 'BLOCKED1234' }), state, settings).status, 'unplayable');
+  assert.equal(checkTrackEligibility(makeVideo(), state, settings).allowed, true);
+});
+
+test('QueueStore plays strictly FIFO, never interrupts current song, and strips voting/nicknames', () => {
+  const tmpFile = path.join(os.tmpdir(), `party-dj-fifo-${Date.now()}.json`);
+  const store = new QueueStore({ persistPath: tmpFile });
+  store.updateSettings({ requestCooldownMs: 0, maxQueuePerGuest: 5 });
+
+  store.startParty();
+
+  // First song starts immediately
+  const a = store.addTrack(makeVideo({ videoId: 'TRACKAAAAAA', title: 'Track A' }), { guestId: 'phone_one_01' });
+  assert.equal(a.ok, true);
+  assert.equal(a.startedImmediately, true);
+  assert.equal(store.state.nowPlaying.title, 'Track A');
+
+  // Next 3 songs queue strictly in order without interrupting Track A
+  const b = store.addTrack(makeVideo({ videoId: 'TRACKBBBBBB', title: 'Track B' }), { guestId: 'phone_two_02' });
+  const c = store.addTrack(makeVideo({ videoId: 'TRACKCCCCCC', title: 'Track C' }), { guestId: 'phone_three3' });
+  const d = store.addTrack(makeVideo({ videoId: 'TRACKDDDDDD', title: 'Track D' }), { guestId: 'phone_four_4' });
+
+  assert.equal(b.position, 1);
+  assert.equal(c.position, 2);
+  assert.equal(d.position, 3);
+  assert.equal(store.state.nowPlaying.title, 'Track A');
+  assert.deepEqual(store.state.queue.map((t) => t.title), ['Track B', 'Track C', 'Track D']);
+
+  // Duplicate rejected with clear message
+  const dup = store.addTrack(makeVideo({ videoId: 'TRACKBBBBBB', title: 'Track B' }), { guestId: 'phone_five_5' });
+  assert.equal(dup.ok, false);
+  assert.equal(dup.error, 'Already in the queue');
+
+  // Public snapshot contains no voting or nickname fields
+  const snap = store.toPublicSnapshot({ guestId: 'phone_two_02' });
+  assert.equal(snap.queue[0].isMine, true);
+  assert.equal(snap.queue[1].isMine, false);
+  assert.equal('votes' in snap.queue[0], false);
+  assert.equal('score' in snap.queue[0], false);
+  assert.equal('upCount' in snap.queue[0], false);
+  assert.equal('myVote' in snap.queue[0], false);
+  assert.equal('addedBy' in snap.queue[0], false);
+  assert.equal('nickname' in snap.queue[0], false);
+
+  // Stale callback ignored
+  const ignored = store.advanceTrack({ outcome: 'played', expectedVideoId: 'WRONGID1234' });
+  assert.equal(ignored.changed, false);
+
+  store.saveNow();
+  assert.equal(fs.existsSync(tmpFile), true);
+  fs.unlinkSync(tmpFile);
+});
+
+test('QueueStore tries backup results from the same search before advancing to the next song', () => {
+  const store = new QueueStore();
+  store.updateSettings({ requestCooldownMs: 0 });
+  store.startParty();
+
+  store.addTrack(makeVideo({ videoId: 'PRIMARY1111', title: 'Song 1 Main' }), {
+    guestId: 'phone_one_01',
+    backups: [
+      makeVideo({ videoId: 'BACKUP11111', title: 'Song 1 Backup A' }),
+      makeVideo({ videoId: 'BACKUP22222', title: 'Song 1 Backup B' }),
+    ],
+  });
+  store.addTrack(makeVideo({ videoId: 'NEXTSONG222', title: 'Song 2 Next' }), {
+    guestId: 'phone_two_02',
+  });
+
+  // First video fails -> switches to Backup A without jumping to Song 2
+  const fb1 = store.advanceTrack({
+    outcome: 'unplayable',
+    blockCurrent: true,
+    expectedVideoId: 'PRIMARY1111',
+  });
+  assert.equal(fb1.changed, true);
+  assert.equal(fb1.usedBackup, true);
+  assert.equal(fb1.nowPlaying.videoId, 'BACKUP11111');
+  assert.equal(store.state.queue[0].videoId, 'NEXTSONG222');
+
+  // Backup A fails -> switches to Backup B
+  const fb2 = store.advanceTrack({
+    outcome: 'unplayable',
+    blockCurrent: true,
+    expectedVideoId: 'BACKUP11111',
+  });
+  assert.equal(fb2.usedBackup, true);
+  assert.equal(fb2.nowPlaying.videoId, 'BACKUP22222');
+
+  // Backup B fails -> backups exhausted, advances to Song 2
+  const fb3 = store.advanceTrack({
+    outcome: 'unplayable',
+    blockCurrent: true,
+    expectedVideoId: 'BACKUP22222',
+  });
+  assert.equal(fb3.usedBackup, false);
+  assert.equal(fb3.nowPlaying.videoId, 'NEXTSONG222');
+});
+
+test('QueueStore defaults to no 30s cooldown and max 3 waiting per phone', () => {
+  const store = new QueueStore();
+  assert.equal(store.state.settings.requestCooldownMs, 0);
+  assert.equal(store.state.settings.maxQueuePerGuest, 3);
+
+  assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM1111111', title: 'One' }), { guestId: 'phone_spam_1' }).ok, true);
+  assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM2222222', title: 'Two' }), { guestId: 'phone_spam_1' }).ok, true);
+  assert.equal(store.addTrack(makeVideo({ videoId: 'SPAM3333333', title: 'Three' }), { guestId: 'phone_spam_1' }).ok, true);
+  const fourth = store.addTrack(makeVideo({ videoId: 'SPAM4444444', title: 'Four' }), { guestId: 'phone_spam_1' });
+  assert.equal(fourth.ok, false);
+  assert.equal(fourth.code, 'guest_limit');
+});
+
+test('TokenManager rotates every 60s, expires at 5m, allows multiple phones, and enforces one song per phone', () => {
+  let now = 1_000_000;
+  const tm = new TokenManager({
+    rotateMs: 60_000,
+    ttlMs: 300_000,
+    nowFn: () => now,
+  });
+
+  const t1 = tm.getCurrent().token;
+  assert.ok(t1.length >= 12);
+
+  // Missing token rejected
+  assert.equal(tm.check('', 'phone_a').reason, 'missing');
+
+  // Phone A and Phone B can both use the same token once
+  assert.equal(tm.check(t1, 'phone_a').reason, 'ok');
+  assert.equal(tm.check(t1, 'phone_b').reason, 'ok');
+
+  tm.markUsed(t1, 'phone_a');
+  assert.equal(tm.check(t1, 'phone_a').used, true);
+  assert.equal(tm.check(t1, 'phone_b').used, false);
+
+  // After 61 seconds, current token rotates to t2, while t1 stays valid for Phone B until 5m
+  now += 61_000;
+  const t2 = tm.getCurrent().token;
+  assert.notEqual(t2, t1);
+  assert.equal(tm.check(t1, 'phone_a').used, true);
+  assert.equal(tm.check(t1, 'phone_b').reason, 'ok');
+  assert.equal(tm.check(t2, 'phone_a').reason, 'ok');
+
+  // Persistence preserves used state
+  const tm2 = new TokenManager({ nowFn: () => now });
+  tm2.importState(tm.exportState());
+  assert.equal(tm2.check(t1, 'phone_a').used, true);
+  assert.equal(tm2.check(t2, 'phone_a').reason, 'ok');
+
+  // After 5 full minutes from t1 issue time, t1 expires
+  now = 1_000_000 + 300_000;
+  assert.equal(tm.check(t1, 'phone_b').reason, 'expired');
+  assert.equal(tm.check(t2, 'phone_a').reason, 'ok');
+});
