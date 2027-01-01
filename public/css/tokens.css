@@ -1,0 +1,25 @@
+/* Party DJ — Minimal Dark System (one accent color, high contrast) */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #0c0f14;
+  --surface: #151a23;
+  --surface-raised: #1d2431;
+  --border: #2a3344;
+  --ink: #f5f7fa;
+  --ink-muted: #a9b3c4;
+
+  /* Single accent color */
+  --accent: #f5b700;
+  --accent-hover: #ffc929;
+  --accent-ink: #0c0f14;
+
+  --font-sans: 'Archivo', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-mono: 'Red Hat Mono', ui-monospace, 'SFMono-Regular', monospace;
+
+  --radius: 12px;
+  --radius-sm: 8px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur: 160ms;
+}

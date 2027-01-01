@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark">
+  <title>Party DJ</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=Red+Hat+Mono:wght@500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/shared.css">
+  <link rel="stylesheet" href="css/guest.css">
+</head>
+<body>
+  <main class="phone-screen">
+    <!-- 1. Title -->
+    <header class="phone-header">
+      <h1 id="party-title">Party DJ</h1>
+      <p id="offline-banner" class="offline-note" role="alert" hidden>Reconnecting...</p>
+    </header>
+
+    <!-- 2 & 3. Song box + full-width button (shown before adding) -->
+    <form id="request-form" class="request-form" role="search">
+      <label for="song-input" class="visually-hidden">Type a song name</label>
+      <div class="input-wrap">
+        <input
+          id="song-input"
+          class="song-box"
+          type="text"
+          inputmode="search"
+          enterkeyhint="send"
+          autocomplete="off"
+          autocapitalize="sentences"
+          spellcheck="false"
+          maxlength="300"
+          placeholder="Type a song name"
+        >
+        <button id="clear-btn" type="button" class="clear-btn" aria-label="Clear" hidden></button>
+      </div>
+      <button id="add-btn" type="submit" class="btn btn-accent add-btn">Add song</button>
+    </form>
+
+    <!-- After adding (replaces box and button) -->
+    <section id="done-card" class="done-card" aria-live="polite" hidden>
+      <div id="done-tick" class="done-tick" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 6 9 17l-5-5"></path>
+        </svg>
+      </div>
+      <div id="done-heading" class="done-heading" hidden>Added!</div>
+      <div id="done-song-title" class="done-title" hidden></div>
+      <div id="done-position" class="done-position" hidden></div>
+      <p id="done-message" class="done-message">Scan the new QR code to add another</p>
+    </section>
+
+    <!-- 4. One short status message -->
+    <div id="status-row" class="status-row" role="status" aria-live="polite" hidden>
+      <span id="status-text"></span>
+      <button id="retry-btn" type="button" class="btn btn-accent retry-btn" hidden>Retry</button>
+    </div>
+
+    <!-- 5. Now Playing -->
+    <section class="now-playing" aria-label="Now playing">
+      <div class="section-label">Now Playing</div>
+      <div id="now-title" class="now-title">Nothing playing yet</div>
+      <div id="now-bar-wrap" class="progress-track" hidden>
+        <div id="now-bar" class="progress-fill"></div>
+      </div>
+    </section>
+
+    <!-- 6. See queue (closed by default) -->
+    <details id="queue-disclosure" class="queue-disclosure">
+      <summary id="queue-summary" class="queue-summary">
+        <span>See queue</span>
+        <span id="queue-count" class="queue-count tabular">0</span>
+      </summary>
+      <ol id="queue-list" class="queue-list"></ol>
+      <p id="queue-empty" class="queue-empty">No songs waiting yet.</p>
+    </details>
+  </main>
+
+  <p id="sr-live" class="visually-hidden" aria-live="polite"></p>
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="js/common.js"></script>
+  <script src="js/guest.js"></script>
+</body>
+</html>

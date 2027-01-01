@@ -1,0 +1,342 @@
+/* Party DJ — Ultra-simple Phone Layout (/join) */
+
+body {
+  overflow-x: clip;
+}
+
+.phone-screen {
+  width: 100%;
+  max-width: 520px;
+  min-height: 100dvh;
+  margin: 0 auto;
+  padding: max(28px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(36px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+/* 1. Title */
+.phone-header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.phone-header h1 {
+  font-size: clamp(30px, 8vw, 38px);
+  font-weight: 800;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+  color: var(--ink);
+}
+
+.offline-note {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.offline-note[hidden] {
+  display: none;
+}
+
+/* 2 & 3. One large box + one full-width button */
+.request-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.request-form[hidden] {
+  display: none;
+}
+
+.input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.song-box {
+  width: 100%;
+  min-height: 60px;
+  padding: 14px 54px 14px 18px;
+  scroll-margin-top: 24px;
+  background: var(--surface);
+  color: var(--ink);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  font-size: 18px;
+  font-weight: 600;
+}
+
+.song-box:focus {
+  border-color: var(--accent);
+}
+
+.song-box::placeholder {
+  color: var(--ink-muted);
+  font-weight: 500;
+}
+
+.clear-btn {
+  position: absolute;
+  right: 6px;
+  width: 48px;
+  height: 48px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-muted);
+  display: grid;
+  place-items: center;
+}
+
+.clear-btn[hidden] {
+  display: none;
+}
+
+.clear-btn svg {
+  width: 22px;
+  height: 22px;
+}
+
+.add-btn {
+  width: 100%;
+  min-height: 60px;
+  font-size: 19px;
+  font-weight: 800;
+  border-radius: var(--radius);
+}
+
+/* After adding confirmation state */
+.done-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 14px;
+  padding: 36px 24px;
+  background: var(--surface);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.done-card[hidden] {
+  display: none;
+}
+
+.done-tick {
+  width: 72px;
+  height: 72px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: var(--accent-ink);
+  display: grid;
+  place-items: center;
+}
+
+.done-tick[hidden] {
+  display: none;
+}
+
+.done-tick svg {
+  width: 40px;
+  height: 40px;
+}
+
+.done-heading {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  color: var(--accent);
+}
+
+.done-heading[hidden] {
+  display: none;
+}
+
+.done-title {
+  font-size: 22px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.done-title[hidden] {
+  display: none;
+}
+
+.done-position {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.done-position[hidden] {
+  display: none;
+}
+
+.done-message {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--ink-muted);
+  max-width: 26ch;
+}
+
+/* 4. Short status message */
+.status-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 18px;
+  background: var(--surface);
+  border: 1.5px solid var(--border);
+  border-radius: var(--radius-sm);
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.status-row[hidden] {
+  display: none;
+}
+
+.retry-btn {
+  min-height: 48px;
+  padding: 10px 20px;
+  font-size: 16px;
+}
+
+.retry-btn[hidden] {
+  display: none;
+}
+
+/* 5. Now Playing */
+.now-playing {
+  padding-top: 20px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.section-label {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.now-title {
+  font-size: 21px;
+  font-weight: 800;
+  line-height: 1.25;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.progress-track {
+  height: 5px;
+  border-radius: 3px;
+  background: var(--surface-raised);
+  overflow: hidden;
+}
+
+.progress-track[hidden] {
+  display: none;
+}
+
+.progress-fill {
+  width: 0%;
+  height: 100%;
+  background: var(--accent);
+  transition: width 400ms linear;
+}
+
+/* 6. See queue (closed by default) */
+.queue-disclosure {
+  border-top: 1px solid var(--border);
+  padding-top: 6px;
+}
+
+.queue-summary {
+  list-style: none;
+  min-height: 56px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--ink);
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+}
+
+.queue-summary::-webkit-details-marker {
+  display: none;
+}
+
+.queue-count {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-muted);
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+}
+
+.queue-list {
+  display: flex;
+  flex-direction: column;
+  margin-top: 4px;
+}
+
+.guest-queue-row {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+
+.g-rank {
+  font-family: var(--font-mono);
+  font-size: 17px;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.g-title {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+
+.g-mine {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  white-space: nowrap;
+}
+
+.queue-empty {
+  padding: 16px 0;
+  font-size: 16px;
+  color: var(--ink-muted);
+}
+
+.queue-empty[hidden] {
+  display: none;
+}
