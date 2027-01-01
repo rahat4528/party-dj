@@ -48,11 +48,14 @@
     if (!container) return;
 
     const applyOrder = () => {
-      const move = Object.hasOwn(Element.prototype, 'moveBefore')
-        ? (node) => container.moveBefore(node, null)
-        : (node) => container.append(node);
-
-      for (const node of orderedNodes) move(node);
+      const hasMoveBefore = typeof container.moveBefore === 'function';
+      for (const node of orderedNodes) {
+        if (hasMoveBefore && node.parentNode === container) {
+          container.moveBefore(node, null);
+        } else {
+          container.append(node);
+        }
+      }
     };
 
     const prefersReduced =
@@ -60,11 +63,15 @@
       window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
     if (!prefersReduced && orderedNodes.length > 1 && orderedNodes.length <= 100) {
-      if (typeof container.startViewTransition === 'function') {
-        container.startViewTransition(applyOrder);
-      } else if (typeof document.startViewTransition === 'function') {
-        document.startViewTransition(applyOrder);
-      } else {
+      try {
+        if (typeof container.startViewTransition === 'function') {
+          container.startViewTransition(applyOrder);
+        } else if (typeof document.startViewTransition === 'function') {
+          document.startViewTransition(applyOrder);
+        } else {
+          applyOrder();
+        }
+      } catch {
         applyOrder();
       }
     } else {
