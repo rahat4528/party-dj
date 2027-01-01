@@ -65,6 +65,15 @@ function createPartyDjServer(options = {}) {
       'HOST_PIN is required. Set HOST_PIN in your .env file (or hosting environment variables) before starting Party DJ.'
     );
   }
+  if (HOST_PIN.length < 4) {
+    throw new Error(
+      'HOST_PIN must be at least 4 characters long. Update HOST_PIN in your .env file (or hosting environment variables).'
+    );
+  }
+  const trustProxyEnv = String(
+    options.trustProxy !== undefined ? options.trustProxy : process.env.TRUST_PROXY || ''
+  ).trim().toLowerCase();
+  const TRUST_PROXY = trustProxyEnv === '1' || trustProxyEnv === 'true';
   const PUBLIC_URL_ENV =
     (options.publicUrl !== undefined
       ? options.publicUrl
@@ -75,7 +84,9 @@ function createPartyDjServer(options = {}) {
       : path.join(__dirname, 'data', 'party-state.json');
 
   const app = express();
-  app.set('trust proxy', 1);
+  if (TRUST_PROXY) {
+    app.set('trust proxy', 1);
+  }
   const server = http.createServer(app);
   const io = new Server(server, {
     cors: { origin: false },
@@ -169,8 +180,14 @@ function createPartyDjServer(options = {}) {
     });
   }
 
+  function getClientIp(req) {
+    if (TRUST_PROXY && req.ip) return String(req.ip);
+    return String(req.socket?.remoteAddress || req.ip || 'local');
+  }
+
   function isHttpsRequest(req) {
     if (req.secure) return true;
+    if (!TRUST_PROXY) return false;
     const proto = String(req.get('x-forwarded-proto') || '').split(',')[0].trim().toLowerCase();
     return proto === 'https';
   }
@@ -200,7 +217,7 @@ function createPartyDjServer(options = {}) {
   }
 
   function maybeAdoptPublicOrigin(req) {
-    if (PUBLIC_URL_ENV) return;
+    if (PUBLIC_URL_ENV || !TRUST_PROXY) return;
     const rawHost = String(req.get('x-forwarded-host') || req.get('host') || '').split(',')[0].trim();
     if (!rawHost) return;
     const hostOnly = rawHost.replace(/:\d+$/, '').toLowerCase();
@@ -231,8 +248,14 @@ function createPartyDjServer(options = {}) {
   }
 
   const pinFailMap = new Map();
+  let globalPinFailCount = 0;
+  let globalPinResetAt = 0;
   function checkPinRateLimit(ip) {
     const now = Date.now();
+    if (globalPinResetAt > now && globalPinFailCount >= 15) {
+      const waitSec = Math.ceil((globalPinResetAt - now) / 1000);
+      return { ok: false, error: `Too many wrong PIN attempts. Wait ${waitSec}s.` };
+    }
     const rec = pinFailMap.get(ip);
     if (!rec || now >= rec.resetAt) return { ok: true };
     if (rec.count >= 6) {
@@ -243,6 +266,12 @@ function createPartyDjServer(options = {}) {
   }
   function recordPinFailure(ip) {
     const now = Date.now();
+    if (now >= globalPinResetAt) {
+      globalPinFailCount = 1;
+      globalPinResetAt = now + 60_000;
+    } else {
+      globalPinFailCount += 1;
+    }
     if (pinFailMap.size > 200) {
       for (const [k, v] of pinFailMap.entries()) {
         if (now >= v.resetAt) pinFailMap.delete(k);
@@ -257,13 +286,10 @@ function createPartyDjServer(options = {}) {
   }
   function safePinMatches(candidate) {
     if (typeof candidate !== 'string') return false;
-    const a = Buffer.from(candidate.trim(), 'utf8');
-    const b = Buffer.from(HOST_PIN, 'utf8');
-    if (a.length !== b.length) return false;
-    return crypto.timingSafeEqual(a, b);
+    return timingSafeEqualStr(candidate.trim(), HOST_PIN);
   }
   function requireHostPin(req, res, next) {
-    const ip = req.ip || 'local';
+    const ip = getClientIp(req);
     const rl = checkPinRateLimit(ip);
     if (!rl.ok) {
       return res.status(429).json({ ok: false, code: 'pin_locked', error: rl.error });
@@ -277,6 +303,7 @@ function createPartyDjServer(options = {}) {
       return res.status(403).json({ ok: false, code: 'invalid_pin', error: 'Wrong HOST_PIN. Try again.' });
     }
     pinFailMap.delete(ip);
+    globalPinFailCount = 0;
     return next();
   }
 
@@ -347,6 +374,11 @@ function createPartyDjServer(options = {}) {
 
   app.get('/join', (_req, res) => {
     res.sendFile(path.join(__dirname, 'public', 'guest.html'));
+  });
+
+  app.get('/robots.txt', (_req, res) => {
+    res.setHeader('Content-Type', 'text/plain; charset=utf-8');
+    res.send('User-agent: *\nDisallow: /\n');
   });
 
   app.get('/api/health', (_req, res) => {
@@ -457,7 +489,7 @@ function createPartyDjServer(options = {}) {
     return true;
   }
 
-  app.get('/api/search', async (req, res) => {
+  app.get('/api/search', requireHost, async (req, res) => {
     const rawQ = typeof req.query.q === 'string' ? req.query.q : '';
     const v = validateRawQuery(rawQ);
     if (!v.ok) {
@@ -467,7 +499,7 @@ function createPartyDjServer(options = {}) {
           : { query: '', source: youtube.getSearchMode(), results: [] }
       );
     }
-    if (!allowSearch(req.get('x-guest-id') || req.ip || 'anon')) {
+    if (!allowSearch(getClientIp(req))) {
       return res.status(429).json({ ok: false, error: 'Searching too quickly — wait a moment.' });
     }
     try {
@@ -566,6 +598,7 @@ function createPartyDjServer(options = {}) {
       // Synchronous FIFO enqueue (atomic in one event-loop turn)
       const result = store.addTrack(chosen, {
         guestId: validGuestId,
+        clientIp: isHost ? null : getClientIp(req),
         backups: backupPool,
         bypassLimits: isHost,
       });
@@ -636,9 +669,11 @@ function createPartyDjServer(options = {}) {
         });
       }
 
+      // Never trust client-supplied backup tracks — backups are derived only server-side in /api/request
       const result = store.addTrack(video, {
         guestId: validGuestId,
-        backups: Array.isArray(backups) ? backups : [],
+        clientIp: isHost ? null : getClientIp(req),
+        backups: [],
         bypassLimits: isHost,
       });
 
@@ -768,7 +803,7 @@ function createPartyDjServer(options = {}) {
 
   io.on('connection', (socket) => {
     const auth = socket.handshake.auth || {};
-    const isHost = auth.role === 'host' && auth.hostToken === HOST_KEY;
+    const isHost = auth.role === 'host' && timingSafeEqualStr(String(auth.hostToken || ''), HOST_KEY);
     const guestId = isHost ? 'host' : isValidGuestId(auth.guestId) ? auth.guestId : `anon_${socket.id.slice(0, 10)}`;
 
     connectedSockets.set(socket.id, {
@@ -829,9 +864,28 @@ function createPartyDjServer(options = {}) {
     res.status(404).json({ ok: false, error: 'Endpoint not found.' });
   });
 
+  // Clean JSON error handler — never expose Express HTML stack traces
+  app.use((err, req, res, next) => {
+    if (!err) return next();
+    if (res.headersSent) return next(err);
+    if (err.type === 'entity.too.large') {
+      return res.status(413).json({ ok: false, error: 'Request is too large.' });
+    }
+    if (err instanceof SyntaxError && err.status === 400 && 'body' in err) {
+      return res.status(400).json({ ok: false, error: 'Invalid JSON request.' });
+    }
+    console.error('[server] Request error:', err.message);
+    return res.status(500).json({ ok: false, error: 'Something went wrong.' });
+  });
+
   function start(listenPort = PORT) {
-    return new Promise((resolve) => {
-      server.listen(listenPort, '0.0.0.0', () => {
+    return new Promise((resolve, reject) => {
+      const onError = (err) => {
+        server.off('listening', onListening);
+        reject(err);
+      };
+      const onListening = () => {
+        server.off('error', onError);
         const addr = server.address();
         const activePort = typeof addr === 'object' && addr ? addr.port : listenPort;
         if (!PUBLIC_URL_ENV) {
@@ -839,7 +893,10 @@ function createPartyDjServer(options = {}) {
           selectedJoinBaseUrl = lanInterfaces[0].url;
         }
         resolve({ port: activePort, lanInterfaces, joinBaseUrl: getBaseJoinUrl() });
-      });
+      };
+      server.once('error', onError);
+      server.once('listening', onListening);
+      server.listen(listenPort, '0.0.0.0');
     });
   }
 
@@ -890,6 +947,16 @@ if (require.main === module) {
       console.log('  Detected LAN IPs   :', lanInterfaces.map((i) => `${i.name}=${i.ip}`).join(', '));
     }
     console.log('');
+  }).catch((err) => {
+    console.error('');
+    if (err && err.code === 'EADDRINUSE') {
+      console.error('  Party DJ could not start because that port is already in use.');
+      console.error('  It may already be running — close the other window or change PORT in .env.');
+    } else {
+      console.error(`  Could not start Party DJ: ${err.message}`);
+    }
+    console.error('');
+    process.exit(1);
   });
 }
 

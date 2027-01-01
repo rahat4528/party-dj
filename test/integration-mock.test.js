@@ -125,6 +125,10 @@ test('Blank HOST_PIN refuses to start and blank YOUTUBE_API_KEY fails search saf
     () => createPartyDjServer({ hostPin: '   ', statePersistPath: null }),
     /HOST_PIN is required/
   );
+  assert.throws(
+    () => createPartyDjServer({ hostPin: '12', statePersistPath: null }),
+    /at least 4 characters/
+  );
 
   const ytNoKey = new YouTubeService({ apiKey: '' });
   assert.equal(ytNoKey.getSearchMode(), 'missing-api-key');
@@ -221,6 +225,7 @@ test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, co
   const app1 = createPartyDjServer({
     port: 0,
     hostPin: pin,
+    trustProxy: true,
     statePersistPath: paths.statePath,
     youtube: makeMockYouTube(),
   });
@@ -229,10 +234,22 @@ test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, co
     const { port } = await app1.start(0);
     const base = `http://127.0.0.1:${port}`;
 
-    // Removed endpoints return 404
+    // Removed endpoints return 404; /api/search requires host auth
     assert.equal((await fetch(`${base}/api/queue/x/vote`, { method: 'POST' })).status, 404);
     assert.equal((await fetch(`${base}/api/token-status`)).status, 404);
     assert.equal((await fetch(`${base}/api/host/rotate-qr`, { method: 'POST' })).status, 404);
+    assert.equal((await fetch(`${base}/api/search?q=september`)).status, 403);
+    assert.match(await (await fetch(`${base}/robots.txt`)).text(), /Disallow: \//);
+
+    // Malformed JSON returns JSON 400 (no HTML stack trace)
+    const badJsonRes = await fetch(`${base}/api/request`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{bad json',
+    });
+    assert.equal(badJsonRes.status, 400);
+    assert.match(badJsonRes.headers.get('content-type') || '', /application\/json/i);
+    assert.equal((await badJsonRes.json()).ok, false);
 
     // Unauthenticated /host shows PIN gate
     const loginHtml = await (await fetch(`${base}/host`)).text();
@@ -372,6 +389,7 @@ test('One shared QR code: same after refresh/restart, 30s gap, max 3 waiting, co
     const app2 = createPartyDjServer({
       port: 0,
       hostPin: pin,
+      trustProxy: true,
       statePersistPath: paths.statePath,
       youtube: makeMockYouTube(),
     });
@@ -523,5 +541,85 @@ test('Main flow: 3 songs in order, empty-to-auto-start, failed video skips, 4th 
   } finally {
     await app.close().catch(() => {});
     cleanupDir(paths.dir);
+  }
+});
+
+test('Security hardening: X-Forwarded-For cannot bypass PIN lockout, X-Forwarded-Host ignored off-proxy, client backups ignored', async () => {
+  const pin = '8642';
+  const app = createPartyDjServer({
+    port: 0,
+    hostPin: pin,
+    trustProxy: false,
+    statePersistPath: null,
+    youtube: makeMockYouTube(),
+  });
+
+  try {
+    const { port } = await app.start(0);
+    const base = `http://127.0.0.1:${port}`;
+
+    // 6 wrong PIN attempts -> 7th blocked 429 even when rotating X-Forwarded-For!
+    for (let i = 0; i < 6; i += 1) {
+      const r = await fetch(`${base}/api/host/unlock`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': `203.0.113.${i}` },
+        body: JSON.stringify({ pin: '0000' }),
+      });
+      assert.equal(r.status, 403);
+    }
+    const locked = await fetch(`${base}/api/host/unlock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Forwarded-For': '198.51.100.99' },
+      body: JSON.stringify({ pin }),
+    });
+    assert.equal(locked.status, 429);
+
+    // Separate instance verifies X-Forwarded-Host poisoning ignored when trustProxy=false,
+    // and client-supplied fake backups on POST /api/queue are completely ignored.
+    const appB = createPartyDjServer({
+      port: 0,
+      hostPin: pin,
+      trustProxy: false,
+      statePersistPath: null,
+      youtube: makeMockYouTube(),
+    });
+    try {
+      const { port: portB } = await appB.start(0);
+      const baseB = `http://127.0.0.1:${portB}`;
+      const unlockB = await (await fetch(`${baseB}/api/host/unlock`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Forwarded-Proto': 'https',
+          'X-Forwarded-Host': 'evil.example.com',
+        },
+        body: JSON.stringify({ pin }),
+      })).json();
+      assert.equal(unlockB.joinUrl.includes('evil.example.com'), false);
+
+      const hHost = { 'Content-Type': 'application/json', 'x-host-token': unlockB.hostToken };
+      await fetch(`${baseB}/api/host/start`, { method: 'POST', headers: hHost });
+      const qRes = await (await fetch(`${baseB}/api/queue`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          videoId: 'SEPTMAIN001',
+          guestId: 'phone_attacker_1',
+          backups: [
+            { videoId: 'NOT-REAL!!', title: 'Attacker Title', durationSec: 9999, thumbnail: 'https://evil.example/x.gif' },
+          ],
+        }),
+      })).json();
+      assert.equal(qRes.ok, true);
+      assert.equal(qRes.track.backups.length, 0);
+
+      // Starting another server on the same busy port rejects cleanly with EADDRINUSE
+      const appBusy = createPartyDjServer({ port: portB, hostPin: pin, statePersistPath: null });
+      await assert.rejects(() => appBusy.start(portB), (err) => err && err.code === 'EADDRINUSE');
+    } finally {
+      await appB.close();
+    }
+  } finally {
+    await app.close();
   }
 });

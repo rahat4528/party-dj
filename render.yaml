@@ -3,12 +3,14 @@ services:
     name: party-dj
     runtime: node
     plan: free
-    buildCommand: npm install
+    buildCommand: npm ci
     startCommand: npm start
     healthCheckPath: /api/health
     envVars:
       - key: NODE_ENV
         value: production
+      - key: TRUST_PROXY
+        value: "1"
       - key: YOUTUBE_API_KEY
         sync: false
       - key: HOST_PIN

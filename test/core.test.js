@@ -167,6 +167,25 @@ test('QueueStore tries backup results from the same search before advancing to t
   });
   assert.equal(fb3.usedBackup, false);
   assert.equal(fb3.nowPlaying.videoId, 'NEXTSONG222');
+
+  // sanitizeBackupList rejects fake videoIds, overlong tracks, and replaces external thumbnails
+  store.addTrack(makeVideo({ videoId: 'SAFEMAIN001', title: 'Safe Song' }), {
+    guestId: 'phone_safe_1',
+    backups: [
+      { videoId: 'NOT-VALID!!', title: 'Attacker', durationSec: 120, thumbnail: 'https://evil.example/x.gif' },
+      { videoId: 'TOOLONG0001', title: '3 Hour Mix', durationSec: 9999, thumbnail: 'https://evil.example/y.gif' },
+      { videoId: 'GOODBKUP001', title: 'Valid Backup', durationSec: 180, thumbnail: 'https://evil.example/z.gif' },
+    ],
+  });
+  const saved = store.state.queue.find((t) => t.videoId === 'SAFEMAIN001');
+  assert.equal(saved.backups.length, 1);
+  assert.equal(saved.backups[0].videoId, 'GOODBKUP001');
+  assert.equal(saved.backups[0].thumbnail, 'https://i.ytimg.com/vi/GOODBKUP001/hqdefault.jpg');
+
+  // newParty preserves queuePaused
+  store.updateSettings({ queuePaused: true });
+  store.newParty();
+  assert.equal(store.state.settings.queuePaused, true);
 });
 
 test('QueueStore defaults to 30s cooldown and max 3 waiting per phone', () => {

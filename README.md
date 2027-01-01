@@ -40,8 +40,8 @@ You can host Party DJ online for free on **Render** (supports Socket.IO / WebSoc
 5. Songs play in strict **first-in, first-out** order. If a video fails to play, the server tries a backup match from the same search, then moves to the next song automatically.
 6. **Fair-play rules:**
    - One shared QR code for the whole party (guests can add more songs without rescanning)
-   - 30-second gap between requests per phone (failed requests do not start the timer)
-   - Maximum 3 waiting songs per phone
+   - **30-second gap** between requests per phone (failed requests do not start the timer)
+   - **Maximum 3 waiting songs** per phone *(note: because guests don't log in, per-phone limits are friendly fair-play friction rules backed by a per-network anti-flood limit, not unbreakable security)*
    - Duplicate songs show `"Already in the queue"`
    - Only the host, using `HOST_PIN`, can open `/host`, skip, remove, clear the queue, or reset the party
 
@@ -49,8 +49,8 @@ The queue is saved in `data/party-state.json` so a refresh or local server resta
 
 ## What to install
 
-- **Node.js (LTS version):** download from [https://nodejs.org/](https://nodejs.org/)
-- **A modern browser** on the laptop (Chrome, Edge, Firefox, or Safari)
+- **Node.js 22+ (LTS version):** download from [https://nodejs.org/](https://nodejs.org/) *(required by `helmet@9`)*
+- **A modern browser** on the laptop or music phone (Chrome, Edge, Firefox, or Safari)
 - **Git** *(optional, only needed if you want to clone or update this repository)*
 
 Check that Node.js is installed:
@@ -86,7 +86,8 @@ npm -v
    5. *(Recommended)* Click the new key, restrict it under **API restrictions** to **YouTube Data API v3**, and save.
 5. Open `.env` in a text editor and fill in your values:
    - `YOUTUBE_API_KEY=` — paste your YouTube Data API v3 key (stays strictly on your server; required for song search)
-   - `HOST_PIN=` — pick your own numeric PIN (for example, 4–6 digits). **Required:** Party DJ will not start if `HOST_PIN` is blank.
+   - `HOST_PIN=` — pick your own PIN (**at least 4 characters**, for example 4–6 digits). **Required:** Party DJ will not start if `HOST_PIN` is blank or too short.
+   - `TRUST_PROXY=` — leave blank on home Wi-Fi (only set to `1` when hosted behind a reverse proxy like Render/Railway; `render.yaml` sets this automatically).
    - `PORT=` — leave blank to use `3000`
    - `PUBLIC_URL=` — leave blank on home Wi-Fi so Party DJ auto-detects your laptop's local IP address (only set this if using a tunnel or custom domain)
 

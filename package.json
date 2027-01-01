@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "description": "Local Wi-Fi Party DJ: friends scan a QR code, type a song name, and it plays automatically on your laptop.",
   "main": "server.js",
+  "engines": {
+    "node": ">=22.0.0"
+  },
   "scripts": {
     "start": "node server.js",
     "test": "node --test test/core.test.js test/integration-mock.test.js"
