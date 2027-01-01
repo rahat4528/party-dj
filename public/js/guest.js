@@ -269,7 +269,10 @@
     if (data?.code === 'guest_limit') return 'You already have 3 songs waiting in the queue.';
     if (data?.code === 'cooldown') return data.error || 'Please wait a moment before adding another song.';
     if (data?.code === 'queue_paused') return 'Song requests are paused right now.';
-    if (data?.code === 'missing_api_key' || data?.code === 'invalid_api_key' || data?.code === 'api_forbidden' || data?.code === 'quota_exceeded') {
+    if (data?.code === 'missing_api_key') {
+      return "Search isn't set up yet — ask the host to add a YouTube API key.";
+    }
+    if (data?.code === 'invalid_api_key' || data?.code === 'api_forbidden' || data?.code === 'quota_exceeded') {
       return "Search isn't working right now. Music keeps playing.";
     }
     if (status === 429 && !data?.error) return 'Wait a moment and try again.';
@@ -360,6 +363,18 @@
       const data = await res.json().catch(() => ({}));
 
       if (!res.ok || !data.ok) {
+        const isConfigError =
+          data?.code === 'missing_api_key' ||
+          data?.code === 'invalid_api_key' ||
+          data?.code === 'api_forbidden' ||
+          data?.code === 'quota_exceeded' ||
+          data?.code === 'api_unavailable';
+        if (isConfigError) {
+          pendingRequestId = null;
+          pendingQuery = '';
+          setStatus(plainErrorMessage(data, res.status));
+          return;
+        }
         if (res.status >= 500) {
           setStatus("Couldn't reach Party DJ. Tap Retry.", { showRetry: true });
           return;
