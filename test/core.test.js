@@ -229,6 +229,7 @@ test('QueueStore migrates v1 persisted defaults and drops unverified legacy dura
       nowPlaying: makeVideo({ videoId: 'jfKfPfyJRdk', title: 'YouTube Track', durationSec: 0, verifiedSource: 'oembed' }),
       queue: [
         makeVideo({ videoId: 'LEGACY00001', title: 'Bad Legacy', durationSec: 0, verifiedSource: 'oembed' }),
+        { videoId: 'MISSINGDUR1', title: 'No Duration Field', verifiedSource: 'youtube-api' },
         makeVideo({ videoId: 'VALID000001', title: 'Good Track', durationSec: 215, verifiedSource: 'youtube-api' }),
       ],
       settings: {
